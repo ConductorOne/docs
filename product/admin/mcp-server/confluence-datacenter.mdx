@@ -1,0 +1,234 @@
+---
+title: Set up the Confluence Data Center MCP server
+description: Connect a self-hosted Confluence Data Center instance to C1 over the internet or a private bridge, authenticate with personal access tokens or basic auth, and govern the tools it exposes.
+og:title: Set up the Confluence Data Center MCP server
+og:description: Connect a self-hosted Confluence Data Center instance to C1 over the internet or a private bridge, authenticate with personal access tokens or basic auth, and govern the tools it exposes.
+sidebarTitle: Confluence Data Center
+---
+
+{/* Editor Refresh: 2026-12-01 */}
+
+Set up the Confluence Data Center MCP server so your AI clients can search, read, and write content on your self-hosted Confluence through C1.
+
+<Note>
+This page covers **Confluence Data Center**, which you run on your own infrastructure. For Confluence on `atlassian.net`, see [Set up the Confluence Cloud MCP server](/product/admin/mcp-server/confluence). The two have separate catalog entries and different setup.
+</Note>
+
+## What the Confluence Data Center MCP server can do
+
+The server covers the Confluence content work an agent needs, not Confluence administration. There are no OAuth scopes: each tool can do whatever the Confluence account behind the call is permitted to do.
+
+- **Search**: CQL search across content.
+- **Content**: read, create, update, and delete pages and blog posts; read their child pages, descendants, history, comments, and attachments; and convert content bodies between formats.
+- **Labels**: read labels, and add or remove labels on content.
+- **Attachments**: read attachments, update attachment details, and remove attachments.
+- **Spaces**: list and read spaces, their content, and their labels; create and update spaces.
+- **Watching**: read content watchers, check whether the current user watches content, and add or remove a watcher.
+- **Restrictions**: read and change who can view and edit a piece of content. Changing restrictions alters access, so review these tools before you approve them.
+- **People**: look up users, the current user, groups, and group members.
+
+
+The server doesn't include Confluence administration (space and global permissions, backup and restore, cluster and index operations, webhooks, audit records) or user and group management. To govern Confluence identities and access, use the [Confluence Data Center connector](/baton/confluence-datacenter).
+
+<Note>
+The server can't send file uploads (multipart form data), so these actions aren't available through it: uploading attachments, and replacing an attachment's file with a new version. Do them in Confluence directly; the server can still read attachments, update their details, and remove them.
+</Note>
+
+## Choose how C1 reaches your instance
+
+C1 hosts the Confluence Data Center MCP server and calls your instance's REST API on your users' behalf. Users' AI clients talk only to C1, so they don't need network access to Confluence. C1 needs a route to your instance, through one of these:
+
+- **Over the internet.** Your instance has an HTTPS URL that's reachable from the public internet. C1 doesn't connect to private IP addresses. If your instance accepts traffic only from allowlisted IP addresses, [contact the C1 support team](mailto:support@c1.ai) before you set up the server.
+- **Through a private bridge.** Your instance stays on your private network. You run C1's `bridge-client` inside that network; it dials out to C1 and carries C1's requests to Confluence, so you don't open any inbound firewall rules. See [Connect your instance through a private bridge](#connect-your-instance-through-a-private-bridge).
+
+## Choose how users authenticate
+
+Each tool call runs as a Confluence account. You choose whose account, and how C1 gets its credential:
+
+| Method | Identity Confluence sees | Works when users sign in with SSO | Use it when |
+| :--- | :--- | :--- | :--- |
+| **Personal access token, per-user** (recommended) | Each user's own account | Yes | You want Confluence permissions and attribution to follow each user, and each user can create and renew their own token |
+| **Personal access token, shared** | One account, typically a service account | Yes | One account should own the connection |
+| **Username and password, per-user** | Each user's own account | Only if users have a Confluence password | Your users have Confluence passwords and basic auth is allowed |
+| **Username and password, shared** | One account | Only if that account has a Confluence password | A local service account should own the connection |
+
+With a shared credential, every user you grant the tools to can reach everything that one account can reach, including content those users can't see themselves. Use a dedicated service account with only the access you want agents to have.
+
+With per-user tokens, C1 can't check that a token belongs to the user who submits it; Confluence attributes each call to the token's owner. With any method, C1 encrypts stored credentials and records each tool call against the individual user in the [AI tool usage audit log](/product/admin/audit-ai-tool-usage). The audit log stores call details such as the tool, user, and result status, not the content of requests or responses.
+
+## Before you begin
+
+- AI access management must be enabled for your tenant. See [Enable AI access management](/product/admin/enable-ai-access-management).
+- A route from C1 to your instance: a public HTTPS URL, or a [private bridge](/product/admin/mcp-server/mcp-bridge), which must be enabled for your tenant.
+- Your Confluence URL: the base URL users open in a browser, including any context path, such as `https://confluence.example.com` or `https://example.com/confluence`. Find it under **Administration** > **General configuration** > **Server base URL**.
+- Confluence Data Center 7.9 or later to use personal access tokens. The server targets the current Confluence Data Center REST API; older releases lack some newer endpoints. Atlassian ended support for Confluence Server in February 2024.
+- For a shared credential, a dedicated Confluence service account with access to the spaces C1 should reach and the permissions for the actions you want agents to take.
+
+<Note>
+If you don't see **Confluence Data Center** in your MCP server catalog, [contact the C1 support team](mailto:support@c1.ai) to enable it for your tenant.
+</Note>
+
+## Connect your instance through a private bridge
+
+Skip this section if your instance is reachable over the internet. A bridge works for this catalog server because it takes your instance's address as a setting: when you register through a bridge, C1 replaces the Confluence URL with the bridge service. Most catalog servers call a fixed vendor host and can't be bridged this way. To set it up, create a bridge and run `bridge-client` by following [Connect a private MCP server through a bridge](/product/admin/mcp-server/mcp-bridge), with a port entry that points at Confluence instead of at an MCP server.
+
+A Confluence port entry in `bridge.yaml` looks like this:
+
+```yaml
+version: 1
+bridge:
+  client_id:     "<Client ID of your bridge>"
+  client_secret: "<Client secret of your bridge>"
+  ports:
+    - name: confluence                       # service name you select in C1
+      listen_port: 8082                 # any free port, unique in this file
+      backend: "confluence-node1.internal:8090"  # where Confluence accepts HTTP inside your network
+      service_type: HOSTED              # an HTTP service called by a C1-hosted server
+      transport_type: http
+      service_path: /confluence              # your context path; omit if Confluence runs at the root
+```
+
+- `backend` is the `host:port` that `bridge-client` dials, such as a Confluence node's HTTP port. Run `bridge-client` on a machine that can reach it.
+- `service_path` is your instance's context path. C1 adds the Confluence REST API paths after it.
+- To bridge Jira and Confluence together, add both port entries to one `bridge.yaml` with different `name` and `listen_port` values, and run a single `bridge-client`. One bridge credential supports one running `bridge-client`. For stronger isolation, use a separate bridge for each product.
+
+The bridge advertises the Confluence service to C1. When you register the server, you select this bridge and service instead of entering a Confluence URL.
+
+## Option 1: Use personal access tokens
+
+A personal access token (PAT) acts with the full Confluence permissions of the account that created it; Confluence Data Center tokens have no scopes. C1 sends the token as a Bearer token. PATs work for accounts that sign in with SSO.
+
+### Create a personal access token
+
+Personal access tokens are on by default in Confluence Data Center 7.9 and later; an administrator can turn them off. With per-user tokens, each user creates their own token the same way. For details, see Atlassian's [Using personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html).
+
+<Steps>
+<Step>
+Sign in to Confluence as the account whose identity the token should carry.
+</Step>
+<Step>
+Select your profile picture, then **Settings**.
+</Step>
+<Step>
+Select **Personal access tokens** > **Create token**.
+</Step>
+<Step>
+Enter a name such as `C1`. Set an automatic expiry if your policy requires one.
+</Step>
+<Step>
+Select **Create**, and copy the token. Confluence shows it only once.
+</Step>
+</Steps>
+
+The token is valid until it expires or is revoked.
+
+### Register the Confluence Data Center MCP server with personal access tokens
+
+Register the server and choose whether one token is shared or each user brings their own. Check the Confluence URL or bridge service before you submit; a server's URL can't be changed after its first successful sync.
+
+<Steps>
+<Step>
+Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server). For a bridged instance, turn on **Is this a private MCP server?** and select your bridge and its Confluence service first.
+</Step>
+<Step>
+Select **Confluence Data Center** from the catalog if C1 didn't select it for you.
+</Step>
+<Step>
+For an instance on the internet, enter your **Confluence URL**, including any context path, without `/rest` or a trailing slash.
+</Step>
+<Step>
+When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose **Bearer token**.
+</Step>
+<Step>
+Under **Token sharing**, choose **Per-user (each user submits their own)**, with nothing to enter now, or **Shared (admin authorizes)** and paste the service account's token.
+</Step>
+<Step>
+Submit the registration.
+</Step>
+</Steps>
+
+C1 registers the server and discovers its tools. With per-user tokens, the first time a user calls a Confluence Data Center tool, C1 prompts them for their own token.
+
+## Option 2: Use a username and password
+
+With basic auth, C1 sends a Confluence username and password with each request. Confirm that your instance accepts it before you choose it:
+
+- Confluence administrators can turn off basic auth for API calls in the authentication methods settings (Confluence 7.16 and later). When it's off, Confluence rejects the requests with a 403 error. See Atlassian's [Disabling basic authentication](https://confluence.atlassian.com/enterprise/disabling-basic-authentication-1044776464.html).
+- Accounts that sign in only through SSO usually have no Confluence password. For those users, use personal access tokens.
+- After several failed sign-ins, Confluence requires a CAPTCHA for that account, and API calls fail until the account signs in through the browser. With a shared account, one wrong password can block every user's tool calls.
+
+### Register the Confluence Data Center MCP server with basic auth
+
+Register the server and choose whether one account is shared or each user signs in as themselves.
+
+<Steps>
+<Step>
+Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server). For a bridged instance, turn on **Is this a private MCP server?** and select your bridge and its Confluence service first.
+</Step>
+<Step>
+Select **Confluence Data Center** from the catalog if C1 didn't select it for you.
+</Step>
+<Step>
+For an instance on the internet, enter your **Confluence URL**, including any context path, without `/rest` or a trailing slash.
+</Step>
+<Step>
+When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose **Basic auth**.
+</Step>
+<Step>
+Under **Token sharing**, choose **Per-user (each user submits their own)**, with nothing to enter now, or **Shared (admin authorizes)** and enter the service account's username and password.
+</Step>
+<Step>
+Submit the registration.
+</Step>
+</Steps>
+
+C1 registers the server and discovers its tools. With per-user credentials, the first time a user calls a Confluence Data Center tool, C1 prompts them for their Confluence username and password.
+
+## Discover and govern tools
+
+After registration, the server's tools appear on its **Tools** tab. Each tool starts as **Pending review** or **Approved**, depending on your choice during setup or your tenant's default in **AI** > **MCPs** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
+
+Before anyone can call a Confluence Data Center tool, it must be approved, added to a toolset, and bound to an access profile. See [Govern tools and toolsets](/product/admin/tools-and-toolsets). Users also need access to the C1 app the server is registered under; see [Give users automatic access](/product/admin/mcp-servers#give-users-automatic-access). Start with a read-only toolset, then add write, delete, and restriction tools as you need them.
+
+## Verify the connection
+
+This server's tool list comes from the C1 catalog, not from your instance, so a populated **Tools** tab doesn't prove the connection works. Confirm it with one real call:
+
+<Steps>
+<Step>
+Approve a read-only tool, such as the tool that returns the current user or lists spaces, and add it to a toolset you can use.
+</Step>
+<Step>
+From your AI client, ask for your Confluence spaces or search for a page you know exists. With per-user credentials, enter your token or password when prompted.
+</Step>
+</Steps>
+
+A response with your Confluence data confirms that the route to your instance and your credentials work.
+
+## Troubleshoot the Confluence Data Center MCP server
+
+These are the most common setup problems and their fixes:
+
+| Symptom | Cause and fix |
+| :--- | :--- |
+| Calls time out or can't connect | C1 has no route to your instance. Check that the URL is publicly reachable over HTTPS, or that `bridge-client` is running and its `backend` address is reachable from where it runs. |
+| Calls fail with a TLS or certificate error | For an instance on the internet, its URL must present a certificate from a publicly trusted certificate authority. |
+| Calls return not-found errors for every request | The Confluence URL or bridge `service_path` is missing your context path, such as `/confluence`. |
+| Every call returns a 401 error | The token was revoked or expired, or the username or password is wrong. |
+| Calls return a 403 error that mentions basic authentication | Basic auth for API calls is turned off on your instance. Use personal access tokens, or ask your Confluence administrator to allow basic auth. |
+| Calls return a 403 error for one account after failed sign-ins | Confluence requires a CAPTCHA for that account. Sign in once through the browser. |
+| A call returns a permission or not-found error for one page | The Confluence account behind the call can't access that space or page. |
+
+## Limits and formats of the Confluence Data Center tools
+
+These details affect how agents work with Confluence Data Center:
+
+- **Content bodies use Confluence storage format**, Confluence's XHTML-based format, for reads and writes. The convert tool turns a body into other representations, such as the rendered view.
+- **Search uses CQL**, for example `type = page AND space = ENG AND text ~ "release"`.
+
+## Manage your Confluence Data Center credentials
+
+- **Rotate a shared personal access token** by creating a new token, updating it in C1, and then revoking the old one under **Settings** > **Personal access tokens**. If the token has an expiry, rotate it before then.
+- **Per-user tokens** belong to each user. When a user's token expires or is revoked, that user's tool calls fail until they submit a new token.
+- **Rotate a shared password** by changing it in Confluence, then updating it in the server's authentication settings in C1 right away. Calls fail between the two changes, and repeated failures can trigger a CAPTCHA.
+- **Adjust access** by changing the Confluence permissions of the account behind the credential. Confluence Data Center tokens have no scopes, so the account's permissions are the limit.
