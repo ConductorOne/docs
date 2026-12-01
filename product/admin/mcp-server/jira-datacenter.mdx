@@ -48,7 +48,7 @@ Each tool call runs as a Jira account. You choose whose account, and how C1 gets
 
 With a shared credential, every user you grant the tools to can reach everything that one account can reach, including content those users can't see themselves. Use a dedicated service account with only the access you want agents to have.
 
-With any method, C1 encrypts stored credentials and records each tool call against the individual user in the [AI tool usage audit log](/product/admin/audit-ai-tool-usage). The audit log stores call details such as the tool, user, and result status, not the content of requests or responses.
+With per-user tokens, C1 can't check that a token belongs to the user who submits it; Jira attributes each call to the token's owner. With any method, C1 encrypts stored credentials and records each tool call against the individual user in the [AI tool usage audit log](/product/admin/audit-ai-tool-usage). The audit log stores call details such as the tool, user, and result status, not the content of requests or responses.
 
 ## Before you begin
 
@@ -77,16 +77,16 @@ bridge:
     - name: jira                       # service name you select in C1
       listen_port: 8081                 # any free port, unique in this file
       backend: "jira-node1.internal:8080"  # where Jira accepts HTTP inside your network
-      service_type: HOSTED              # a REST application, not an MCP server
+      service_type: HOSTED              # an HTTP service called by a C1-hosted server
       transport_type: http
       service_path: /jira              # your context path; omit if Jira runs at the root
 ```
 
-- `backend` is the `host:port` that `bridge-client` dials, such as a Jira node's HTTP connector. Run `bridge-client` on a machine that can reach it.
+- `backend` is the `host:port` that `bridge-client` dials, such as a Jira node's HTTP port. Run `bridge-client` on a machine that can reach it.
 - `service_path` is your instance's context path. C1 adds the Jira REST API paths after it.
-- To bridge Jira and Confluence together, add both port entries to one `bridge.yaml` with different `name` and `listen_port` values, and run a single `bridge-client`. One bridge credential supports one running `bridge-client`.
+- To bridge Jira and Confluence together, add both port entries to one `bridge.yaml` with different `name` and `listen_port` values, and run a single `bridge-client`. One bridge credential supports one running `bridge-client`. For stronger isolation, use a separate bridge for each product.
 
-The bridge advertises the Jira service to C1. When you register the server, you select this bridge and service instead of entering a Instance URL.
+The bridge advertises the Jira service to C1. When you register the server, you select this bridge and service instead of entering an instance URL.
 
 ## Option 1: Use personal access tokens
 
@@ -118,7 +118,7 @@ The token is valid until it expires or is revoked.
 
 ### Register the Jira Data Center MCP server with personal access tokens
 
-Register the server and choose whether one token is shared or each user brings their own.
+Register the server and choose whether one token is shared or each user brings their own. Check the instance URL or bridge service before you submit; a server's URL can't be changed after its first successful sync.
 
 <Steps>
 <Step>
@@ -182,11 +182,11 @@ C1 registers the server and discovers its tools. With per-user credentials, the 
 
 After registration, the server's tools appear on its **Tools** tab. Each tool starts as **Pending review** or **Approved**, depending on your choice during setup or your tenant's default in **AI** > **MCPs** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
 
-Before anyone can call a Jira Data Center tool, it must be approved, added to a toolset, and bound to an access profile. See [Govern tools and toolsets](/product/admin/tools-and-toolsets). Start with a read-only toolset, then add write and delete tools as you need them.
+Before anyone can call a Jira Data Center tool, it must be approved, added to a toolset, and bound to an access profile. See [Govern tools and toolsets](/product/admin/tools-and-toolsets). Users also need access to the C1 app the server is registered under; see [Give users automatic access](/product/admin/mcp-servers#give-users-automatic-access). Start with a read-only toolset, then add write and delete tools as you need them.
 
 ## Verify the connection
 
-Tool discovery doesn't contact your instance, so a populated **Tools** tab doesn't prove the connection works. Confirm it with one real call:
+This server's tool list comes from the C1 catalog, not from your instance, so a populated **Tools** tab doesn't prove the connection works. Confirm it with one real call:
 
 <Steps>
 <Step>
@@ -206,7 +206,7 @@ These are the most common setup problems and their fixes:
 | Symptom | Cause and fix |
 | :--- | :--- |
 | Calls time out or can't connect | C1 has no route to your instance. Check that the URL is publicly reachable over HTTPS, or that `bridge-client` is running and its `backend` address is reachable from where it runs. |
-| Calls fail with a TLS or certificate error | Your instance's public URL must present a certificate from a publicly trusted certificate authority. |
+| Calls fail with a TLS or certificate error | For an instance on the internet, its URL must present a certificate from a publicly trusted certificate authority. |
 | Calls return not-found errors for every request | The instance URL or bridge `service_path` is missing your context path, such as `/jira`. |
 | Every call returns a 401 error | The token was revoked or expired, or the username or password is wrong. |
 | Calls return a 403 error that mentions basic authentication | Basic auth for API calls is turned off on your instance. Use personal access tokens, or ask your Jira administrator to allow basic auth. |

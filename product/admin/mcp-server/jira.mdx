@@ -23,7 +23,7 @@ The server covers the Jira work an agent needs day to day, not Jira administrati
 - **Attachments**: read attachment metadata and content, and remove attachments.
 - **Saved work**: filters (including favorite and personal filters), dashboards, and JQL validation.
 - **Project metadata**: projects, components, versions, project roles, issue types, priorities, resolutions, statuses, fields, labels, and the create and edit metadata an agent needs to fill in valid field values.
-- **People and access**: look up users and groups, find users who can be assigned to an issue, and answer access questions such as who can view an issue, who holds a permission, and which permission scheme a project uses.
+- **People and access**: look up users and groups, find users who can be assigned to an issue, and answer access questions such as who can view an issue, who holds a permission, and which permission scheme a project uses. Some access lookups need Jira's **Browse users and groups** or project administration permission.
 - **Jira Software**: boards, board epics, and sprints; create and update sprints; move issues into a sprint or the backlog; and rank issues.
 
 The server doesn't include Jira administration (schemes, workflows, screens, custom-field setup, webhooks, audit records) or user and group lifecycle changes. To govern Jira identities and access, use the [Jira connector](/baton/jira).
@@ -56,7 +56,7 @@ If you don't see **Jira Cloud** in your MCP server catalog, [contact the C1 supp
 
 Scopes decide which tools work. C1 requests the default scopes for every OAuth connection. Optional scopes turn on write and Jira Software tools, plus group-member lookups; add them only if you need those tools.
 
-For per-user OAuth, C1 fills in the default scopes and the Atlassian authorization and token URLs for you, and suggests the optional scopes. For an API token, the token itself carries its scopes, and you don't enter scopes in C1.
+For per-user OAuth, C1 pre-fills the Atlassian authorization and token URLs and the default scopes. Optional scopes are offered as suggestions in the scopes field; C1 requests one only after you add it. For an API token, the token itself carries its scopes, and you don't enter scopes in C1.
 
 <Note>
 Every scope C1 requests must also be enabled on your Atlassian integration. If it isn't, Atlassian rejects the sign-in for every user. Add a scope to your integration before you add it in C1, and remove it from C1 before you remove it from your integration.
@@ -89,6 +89,10 @@ A tool whose optional scopes are missing returns an authorization error from Atl
 ## Option 1: Set up per-user OAuth
 
 With per-user OAuth, you create one Atlassian OAuth 2.0 (3LO) integration, and each user authorizes it with their own Atlassian account.
+
+<Note>
+If you already created an integration for [Confluence Cloud](/product/admin/mcp-server/confluence), reuse it: open it in the Developer Console, add the **Jira API** and its scopes on the **Permissions** tab, and skip **Create an Atlassian OAuth 2.0 integration**. Callback URL, sharing, and the client ID and secret are shared by both servers.
+</Note>
 
 ### Create an Atlassian OAuth 2.0 integration
 
@@ -128,10 +132,6 @@ Open the **Settings** tab and copy the **Client ID** and **Secret**. Store the s
 </Steps>
 
 Users in your organization can now authorize the integration.
-
-<Tip>
-One integration can serve both Jira Cloud and Confluence Cloud. Add the **Confluence API** and its scopes on the same **Permissions** tab, then use the same client ID and secret for both servers. Rotating the secret then affects both.
-</Tip>
 
 ### Register the Jira Cloud MCP server with OAuth
 
@@ -214,7 +214,7 @@ C1 registers the server and discovers its tools.
 
 After registration, the server's tools appear on its **Tools** tab. Each tool starts as **Pending review** or **Approved**, depending on your choice during setup or your tenant's default in **AI** > **MCPs** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
 
-Before anyone can call a Jira Cloud tool, it must be approved, added to a toolset, and bound to an access profile. See [Govern tools and toolsets](/product/admin/tools-and-toolsets). Start with a read-only toolset, then add write and delete tools as you need them.
+Before anyone can call a Jira Cloud tool, it must be approved, added to a toolset, and bound to an access profile. See [Govern tools and toolsets](/product/admin/tools-and-toolsets). Users also need access to the C1 app the server is registered under; see [Give users automatic access](/product/admin/mcp-servers#give-users-automatic-access). Start with a read-only toolset, then add write and delete tools as you need them.
 
 ## Verify the connection
 
@@ -240,7 +240,7 @@ These are the most common setup problems and their fixes:
 | Atlassian shows an error page during sign-in | C1 requested a scope the integration doesn't have. Add the scope on the integration's **Permissions** tab, or remove it from C1. |
 | Atlassian reports a callback or redirect URL mismatch | The integration's **Callback URL** doesn't exactly match your C1 tenant's region. |
 | Only the integration's owner can connect | Sharing is off. Turn it on in the integration's **Distribution** tab. |
-| Board, sprint, or group-member tools return an authorization error | The optional scopes for those tools are missing. Add them, then have users reconnect. |
+| Board, sprint, or group-member tools return an authorization error | The optional scopes for those tools are missing. Add them on the integration, then in C1, then have users reconnect. |
 | Every call returns an authorization error with an API token | The token expired, was revoked, or lacks a default scope. Create a new token. |
 | A call returns a permission error | The Atlassian account behind the call can't access that project or issue in Jira. |
 
@@ -255,7 +255,7 @@ These details affect how agents work with Jira Cloud:
 
 ## Manage your Jira Cloud credentials
 
-- **Rotate the OAuth client secret** on the integration's **Settings** tab in the Atlassian Developer Console, then update it in the server's authentication settings in C1.
+- **Rotate the OAuth client secret** on the integration's **Settings** tab in the Atlassian Developer Console, then update it in the authentication settings of every C1 server that uses the integration.
 - **Rotate an API token** by creating a new token with the same scopes, updating it in C1, and then revoking the old one. Do this before the current token expires.
-- **Add optional scopes** on the integration's **Permissions** tab first, then in C1's scopes field. Existing connections keep their old scopes until each user reconnects their Atlassian account; until then, the new tools return authorization errors for that user.
-- **Remove scopes** from C1's scopes field first, then from the integration.
+- **Add optional scopes** on the integration's **Permissions** tab first, then in C1: on the server's **Details** page, find **Authentication**, select **Edit**, and add them to the scopes field. Existing connections keep their old scopes until each user reconnects their Atlassian account; until then, the new tools return authorization errors for that user.
+- **Remove scopes** from C1's scopes field first, then from the integration. Users who already granted a removed scope keep it on their existing connection until they reconnect.
