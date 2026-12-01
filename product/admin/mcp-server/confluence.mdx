@@ -1,238 +1,264 @@
 ---
-title: Set up the Confluence MCP server
-description: Connect Confluence to C1 with per-user OAuth or an Atlassian API token, then register the Confluence MCP server and govern the tools it exposes.
-og:title: Set up the Confluence MCP server
-og:description: Connect Confluence to C1 with per-user OAuth or an Atlassian API token, then register the Confluence MCP server and govern the tools it exposes.
-sidebarTitle: Confluence
+title: Set up the Confluence Cloud MCP server
+description: Connect Confluence Cloud to C1 with per-user OAuth or an Atlassian API token, then register the Confluence Cloud MCP server and govern the tools it exposes.
+og:title: Set up the Confluence Cloud MCP server
+og:description: Connect Confluence Cloud to C1 with per-user OAuth or an Atlassian API token, then register the Confluence Cloud MCP server and govern the tools it exposes.
+sidebarTitle: Confluence Cloud
 ---
 
-{/* Editor Refresh: 2026-06-11 */}
+{/* Editor Refresh: 2026-12-01 */}
 
-The Confluence MCP server lets you govern access to Confluence Cloud — pages, blog posts, spaces, comments, attachments, whiteboards, groups, users, and CQL search — as tools your AI clients can call through C1.
+Set up the Confluence Cloud MCP server so your AI clients can search, read, and write Confluence Cloud content through C1.
 
-Confluence supports two ways to authenticate, and you choose one when you register the server:
+<Note>
+This page covers **Confluence Cloud** (`your-site.atlassian.net/wiki`). If you run Confluence on your own infrastructure, see [Set up the Confluence Data Center MCP server](/product/admin/mcp-server/confluence-datacenter). The two have separate catalog entries and different setup.
+</Note>
 
-- **Per-user OAuth** (recommended). Each person authorizes with their own Atlassian account, so every tool call runs under that user's identity and permissions.
-- **Atlassian API token** (scoped). A single API token, created for a person or a service account, authenticates everyone as one shared identity. C1 sends it as a Bearer token.
+## What the Confluence Cloud MCP server can do
 
-For a deeper comparison of shared versus per-user credentials, see [Configure authentication](/product/admin/mcp-servers#configure-authentication).
+The server covers the Confluence content work an agent needs, not Confluence administration. Reading and searching work with the default scopes; creating, updating, and deleting need [optional scopes](#optional-scopes).
 
-## How C1 connects to Confluence
+- **Search**: CQL search across content, and CQL search for users.
+- **Pages and blog posts**: read, create, update, retitle, and delete pages and blog posts; read their versions, labels, attachments, and child, ancestor, and descendant pages.
+- **Comments**: read, create, update, and delete footer and inline comments, including replies.
+- **Attachments**: read attachments and their versions and labels, and delete attachments.
+- **Spaces**: list and read spaces, the pages and blog posts in them, and their labels; create spaces.
+- **Other content**: read and update tasks, work with custom content, and read databases, folders, whiteboards, and smart links by ID.
+- **People**: look up users by account ID.
 
-C1 hosts the Confluence MCP server, so your users' AI clients only ever see MCP tools — they never call Confluence directly. When an AI client calls one of these tools, C1 makes the matching request to the Confluence API using the credentials you configure here, then returns the result to the AI client.
+The server doesn't include Confluence administration (space permissions and roles, content restrictions, classification levels, content properties) or user and group management. To govern Confluence identities and access, use the [Confluence connector](/baton/confluence).
 
-The credentials you set up below are what C1 uses to call Confluence on your users' behalf.
+## Choose how users authenticate
+
+C1 hosts the Confluence Cloud MCP server and calls the Confluence Cloud API through `api.atlassian.com` on your users' behalf. You choose which Atlassian identity those calls use:
+
+| | Per-user OAuth (recommended) | Atlassian API token |
+| :--- | :--- | :--- |
+| **Identity Confluence sees** | Each user's own Atlassian account | The one account that owns the token |
+| **What each user can reach** | Only what that user can already see and do in Confluence | Everything the token's account can reach, for every user you grant the tools to |
+| **Setup** | An OAuth 2.0 integration in the Atlassian Developer Console; each user connects once | One API token, created by a person or a service account |
+| **Use it when** | You want Confluence permissions and attribution to follow each user | Per-user attribution in Confluence isn't required, or a service account should own the connection |
+
+Both methods work when your Atlassian accounts sign in through SSO: users authorize with their normal Atlassian sign-in. With either method, C1 encrypts stored credentials and records each tool call against the individual user in the [AI tool usage audit log](/product/admin/audit-ai-tool-usage). The audit log stores call details such as the tool, user, and result status, not the content of requests or responses.
 
 ## Before you begin
 
 - AI access management must be enabled for your tenant. See [Enable AI access management](/product/admin/enable-ai-access-management).
-- For per-user OAuth, an Atlassian account that can create an OAuth 2.0 integration. See Atlassian's [OAuth 2.0 (3LO) apps guide](https://developer.atlassian.com/cloud/confluence/oauth-2-3lo-apps/).
-- For an API token, an Atlassian account or service account that can create API tokens with scopes, with access to Confluence.
-- Your Atlassian site's Cloud ID. To find it, open `https://your-site.atlassian.net/_edge/tenant_info` in a browser, replacing `your-site` with your site's name, and copy the `cloudId` value.
+- Your Atlassian site's Cloud ID. Open `https://your-site.atlassian.net/_edge/tenant_info` in a browser, replacing `your-site` with your site's name, and copy the `cloudId` value. Each Atlassian site has one Cloud ID, shared by Jira and Confluence on that site. If you have several sites, register one server per site.
+- For per-user OAuth, an Atlassian account that can create an OAuth 2.0 integration in the [Atlassian Developer Console](https://developer.atlassian.com/console/myapps/). The integration belongs to that account, so use an account your organization will keep.
+- For an API token, an Atlassian account or service account that can create API tokens with scopes and has access to the Confluence spaces C1 should reach.
 
 <Note>
-If you don't see **Confluence** in your MCP server catalog, [contact the C1 support team](mailto:support@c1.ai) to enable it for your tenant.
+If you don't see **Confluence Cloud** in your MCP server catalog, [contact the C1 support team](mailto:support@c1.ai) to enable it for your tenant.
 </Note>
 
-## Option 1: Create an Atlassian OAuth 2.0 integration
+## Confluence Cloud scopes
 
-With per-user OAuth, you register one Atlassian OAuth 2.0 (3LO) integration and each user authorizes individually. This keeps every action attributable to the user who took it, with only the access that user already has in Confluence.
+Scopes decide which tools work. C1 requests the default scopes for every OAuth connection. Optional scopes turn on create, update, and delete tools; add them only if you need those tools.
+
+These are Confluence **granular** scopes. The server uses the Confluence Cloud v2 API, which classic scopes such as `write:confluence-content` don't cover.
+
+For per-user OAuth, C1 fills in the default scopes and the Atlassian authorization and token URLs for you, and suggests the optional scopes. For an API token, the token itself carries its scopes, and you don't enter scopes in C1.
+
+<Note>
+Every scope C1 requests must also be enabled on your Atlassian integration. If it isn't, Atlassian rejects the sign-in for every user. Add a scope to your integration before you add it in C1, and remove it from C1 before you remove it from your integration.
+</Note>
+
+### Default scopes
+
+Enable all of these. They let the server read and search content, spaces, comments, attachments, labels, tasks, and users:
+
+`read:attachment:confluence`, `read:comment:confluence`, `read:content-details:confluence`, `read:content.metadata:confluence`, `read:custom-content:confluence`, `read:database:confluence`, `read:embed:confluence`, `read:folder:confluence`, `read:hierarchical-content:confluence`, `read:label:confluence`, `read:page:confluence`, `read:space:confluence`, `read:task:confluence`, `read:user:confluence`, `read:whiteboard:confluence`, `offline_access`
+
+The CQL search tools need `read:content-details:confluence`. `offline_access` lets C1 refresh OAuth tokens and doesn't apply to API tokens.
+
+### Optional scopes
+
+Add the scopes for the tools you want to turn on:
+
+| Scope | Turns on |
+| :--- | :--- |
+| `write:page:confluence` | Creating, updating, and retitling pages and blog posts |
+| `write:comment:confluence` | Creating and updating footer and inline comments |
+| `write:task:confluence` | Updating tasks |
+| `write:custom-content:confluence` | Creating and updating custom content |
+| `write:space:confluence` | Creating spaces |
+| `delete:page:confluence` | Deleting pages and blog posts |
+| `delete:comment:confluence` | Deleting footer and inline comments |
+| `delete:attachment:confluence` | Deleting attachments |
+| `delete:custom-content:confluence` | Deleting custom content |
+
+A tool whose optional scope is missing returns an authorization error from Atlassian. Every other tool keeps working.
+
+## Option 1: Set up per-user OAuth
+
+With per-user OAuth, you create one Atlassian OAuth 2.0 (3LO) integration, and each user authorizes it with their own Atlassian account.
+
+### Create an Atlassian OAuth 2.0 integration
+
+Create the integration in the Atlassian Developer Console. For details, see Atlassian's [OAuth 2.0 (3LO) apps guide](https://developer.atlassian.com/cloud/confluence/oauth-2-3lo-apps/).
 
 <Steps>
 <Step>
-Sign in to the Atlassian Developer Console with your Atlassian account. For the full walkthrough, see Atlassian's [OAuth 2.0 (3LO) apps guide](https://developer.atlassian.com/cloud/confluence/oauth-2-3lo-apps/).
+Sign in to the [Atlassian Developer Console](https://developer.atlassian.com/console/myapps/).
 </Step>
 <Step>
-Select **Create** > **OAuth 2.0 integration**, enter a recognizable name such as `C1`, and if prompted for an **Access type**, choose **Resource-level**. Then select **Create**.
+Select **Create** > **OAuth 2.0 integration**.
 </Step>
 <Step>
-Open the **Permissions** tab. Next to **Confluence API**, select **Add**, then **Configure**, and add the scopes from [Confluence scopes](#confluence-scopes) below — the default read scopes, plus any optional write or delete scopes you need.
+Enter a recognizable name such as `C1`. If prompted for an **Access type**, choose **Resource-level**. Select **Create**.
 </Step>
 <Step>
-Open the **Authorization** tab. Next to **OAuth 2.0 (3LO)**, select **Configure** and set the **Callback URL** exactly to whichever matches your C1 tenant's domain:
+Open the **Permissions** tab. Next to **Confluence API**, select **Add**, then **Configure**.
+</Step>
+<Step>
+On the granular scopes tab of the scope editor, add the [default scopes](#default-scopes) and any [optional scopes](#optional-scopes) you need.
+</Step>
+<Step>
+Open the **Authorization** tab. Next to **OAuth 2.0 (3LO)**, select **Configure**.
+</Step>
+<Step>
+Set the **Callback URL** to the URL for your C1 tenant's region, then select **Save changes**:
 
 - Default instance: `https://accounts.conductor.one/auth/callback`
-- EU data residency instance: `https://accounts.c1eu.ai/auth/callback`
-
-Select **Save changes**.
+- EU data residency instance (your C1 tenant URL ends in `c1eu.ai`): `https://accounts.c1eu.ai/auth/callback`
 </Step>
 <Step>
-Open the **Settings** tab. Under **Authentication details**, copy the **Client ID** and the **Secret**. Reveal the secret to copy it, and treat it as a high-value credential.
+Open the **Distribution** tab, turn on sharing, complete the required fields, and save. A new integration is private to its owner until you do this. Sharing lets other Atlassian accounts authorize it, but each account still reaches only the sites and content it can already access.
+</Step>
+<Step>
+Open the **Settings** tab and copy the **Client ID** and **Secret**. Store the secret securely.
 </Step>
 </Steps>
 
-## Confluence scopes
+Users in your organization can now authorize the integration.
 
-C1 requests the default read scopes automatically. The default is read-only; to enable write or delete tools, add the optional scopes below in the Developer Console (**Permissions** > **Confluence API** > **Configure**) and in C1's scopes field when configuring authentication. Grant only what you need. These are Confluence's **granular** scopes — the Confluence MCP server targets the Confluence v2 API, which the classic scopes (`write:confluence-content`, and so on) do not authorize.
+<Tip>
+One integration can serve both Confluence Cloud and Jira Cloud. Add the **Jira API** and its scopes on the same **Permissions** tab, then use the same client ID and secret for both servers. Rotating the secret then affects both.
+</Tip>
 
-**Default scopes** (enable all of them) read pages, spaces, attachments, comments, and related content, and let the search tools run CQL queries (`read:content-details:confluence`), plus `offline_access` for token refresh:
+### Register the Confluence Cloud MCP server with OAuth
 
-`read:app-data:confluence`, `read:attachment:confluence`, `read:comment:confluence`, `read:configuration:confluence`, `read:content-details:confluence`, `read:content.metadata:confluence`, `read:custom-content:confluence`, `read:database:confluence`, `read:embed:confluence`, `read:folder:confluence`, `read:hierarchical-content:confluence`, `read:label:confluence`, `read:page:confluence`, `read:space.permission:confluence`, `read:space:confluence`, `read:task:confluence`, `read:user:confluence`, `read:whiteboard:confluence`, `offline_access`
-
-**Optional scopes** enable the write and delete tools:
-
-*Create and update:* `write:app-data:confluence`, `write:attachment:confluence`, `write:comment:confluence`, `write:configuration:confluence`, `write:custom-content:confluence`, `write:database:confluence`, `write:embed:confluence`, `write:folder:confluence`, `write:page:confluence`, `write:space.permission:confluence`, `write:space:confluence`, `write:task:confluence`, `write:whiteboard:confluence`
-
-*Delete:* `delete:attachment:confluence`, `delete:comment:confluence`, `delete:custom-content:confluence`, `delete:database:confluence`, `delete:embed:confluence`, `delete:folder:confluence`, `delete:page:confluence`, `delete:whiteboard:confluence`
-
-<Warning>
-Every default scope must be enabled on your integration. If C1 requests a scope the integration doesn't have, authorization fails and Atlassian shows only "Something went wrong."
-</Warning>
-
-<Note>
-Atlassian recommends keeping an app under 50 scopes. Scope changes take effect the next time a user connects — adding an optional scope after users have connected requires each user to reconnect their Atlassian account.
-</Note>
-
-## Register the Confluence MCP server with OAuth
-
-With your OAuth 2.0 integration ready, register the server and provide its credentials.
+Register the server with your integration's credentials.
 
 <Steps>
 <Step>
-Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server) and select **Confluence** from the catalog.
+Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server) and select **Confluence Cloud** from the catalog.
 </Step>
 <Step>
-Enter your Atlassian site's **Cloud ID**.
+When prompted, enter your Atlassian site's **Cloud ID**.
 </Step>
 <Step>
-When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose per-user OAuth and enter your integration's **client ID** and **client secret**.
+When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose **OAuth2 — per-user passthrough** and enter your integration's client ID and secret.
 </Step>
 <Step>
-Save your changes. The first time a user calls a Confluence tool from their AI client, they're prompted to connect their Atlassian account.
+**Optional.** Add the [optional scopes](#optional-scopes) for the tools you want to the scopes field. Add only scopes already enabled on your integration.
+</Step>
+<Step>
+Submit the registration.
 </Step>
 </Steps>
+
+C1 registers the server and discovers its tools. The first time a user calls a Confluence Cloud tool, C1 prompts them to connect their Atlassian account.
 
 ## Option 2: Set up an Atlassian API token
 
-An Atlassian API token authenticates every user as one shared identity: the Atlassian account that owns the token. Use it when per-user attribution in Confluence isn't required, or when you want a service account to own the connection. C1 sends the token as a Bearer token.
+With an API token, every user's tool calls run as the Atlassian account that owns the token.
 
-### Create an API token
+### Create an API token with scopes
 
-Create an API token with scopes, either for a person or for a service account, so C1 can authenticate to the Confluence API. The token's scopes are fixed when you create it, so select every scope below. To change them later, create a new token.
+A token's scopes are fixed when you create it, so select every scope you need now. To change them later, create a new token. For details, see Atlassian's [Manage API tokens for your Atlassian account](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/).
 
 <Steps>
 <Step>
-Open [Atlassian API tokens](https://id.atlassian.com/manage-profile/security/api-tokens) and select **Create API token with scopes**. For details, see Atlassian's [Manage API tokens for your Atlassian account](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/) documentation.
+Open [Atlassian API tokens](https://id.atlassian.com/manage-profile/security/api-tokens) and select **Create API token with scopes**.
 </Step>
 <Step>
-Enter a name such as `C1`.
-</Step>
-<Step>
-Choose an expiration between 1 and 365 days, then select **Next**.
+Enter a name such as `C1`, choose an expiration date, and select **Next**.
 </Step>
 <Step>
 Select **Confluence** as the app, then select **Next**.
 </Step>
 <Step>
-Select these scopes, then select **Next**:
-
-- `read:app-data:confluence`
-- `read:attachment:confluence`
-- `read:comment:confluence`
-- `read:configuration:confluence`
-- `read:content-details:confluence`
-- `read:content.metadata:confluence`
-- `read:custom-content:confluence`
-- `read:database:confluence`
-- `read:embed:confluence`
-- `read:folder:confluence`
-- `read:hierarchical-content:confluence`
-- `read:label:confluence`
-- `read:page:confluence`
-- `read:space.permission:confluence`
-- `read:space:confluence`
-- `read:task:confluence`
-- `read:user:confluence`
-- `read:whiteboard:confluence`
-
-To enable write or delete tools, also select the matching `write:` or `delete:` scopes from [Confluence scopes](#confluence-scopes). Keep `read:content-details:confluence` selected, because the search tools need it.
+Select every [default scope](#default-scopes) except `offline_access`, plus any [optional scopes](#optional-scopes) for the tools you want. Select **Next**.
 </Step>
 <Step>
-Review the token and select **Create**.
-</Step>
-<Step>
-Copy the token. Atlassian shows it only once.
+Review the token, select **Create**, and copy it. Atlassian shows the token only once.
 </Step>
 </Steps>
 
-To own the token with a service account instead of a person, create it from the service account in Atlassian Administration under **Directory** > **Service accounts** > **Create credentials** > **API token**, and select the same scopes. Give the service account access to Confluence and to the spaces C1 should read. For the full procedure, see Atlassian's [Manage API tokens for service accounts](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/) documentation. A dedicated service account keeps activity attributable to C1 rather than a person.
+The token is valid until the expiration date you chose.
 
-The token expires on the date you chose, so rotate it before then.
+### Optional: Create the token for a service account
 
-### Register the Confluence MCP server with an API token
+A service account keeps the connection from depending on one person's account. In Atlassian Administration, go to **Directory** > **Service accounts**, select the account, then select **Create credentials** > **API token**, and choose the same scopes. Give the service account access to the Confluence spaces C1 should reach. For details, see Atlassian's [Manage API tokens for service accounts](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/).
 
-With your API token ready, register the server and provide it.
+### Register the Confluence Cloud MCP server with an API token
+
+Register the server with your token.
 
 <Steps>
 <Step>
-Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server) and select **Confluence** from the catalog.
+Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server) and select **Confluence Cloud** from the catalog.
 </Step>
 <Step>
-Enter your Atlassian site's **Cloud ID**.
+When prompted, enter your Atlassian site's **Cloud ID**.
 </Step>
 <Step>
-When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose **Bearer token** and paste your API token.
+When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose **Bearer token**, select **Shared (admin authorizes)**, and paste your API token.
 </Step>
 <Step>
-Save your changes. C1 runs tool discovery against Confluence.
+Submit the registration.
 </Step>
 </Steps>
 
-## How Confluence credentials are shared
-
-With per-user OAuth, each user authorizes with their own Atlassian account, so tool calls run under that user's Confluence identity and inherit only the access they already have. Atlassian attributes each action to the individual user.
-
-With an API token, every user's tool calls use the one credential you provided, so Confluence sees a single shared identity: the account that owns the token. C1 still attributes each call to the individual user in the [AI tool usage audit log](/product/admin/audit-ai-tool-usage).
-
-For how shared and per-user credentials work across MCP servers, see [Configure authentication](/product/admin/mcp-servers#configure-authentication).
+C1 registers the server and discovers its tools.
 
 ## Discover and govern tools
 
-After you register the server, C1 runs tool discovery against Confluence. Discovered tools appear on the server's **Tools** tab.
+After registration, the server's tools appear on its **Tools** tab. Each tool starts as **Pending review** or **Approved**, depending on your choice during setup or your tenant's default in **AI** > **MCPs** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
 
-Each tool starts as either **Pending review** or automatically **Approved**, depending on the option chosen when the server was set up or your tenant's default tool settings in **AI** > **MCPs** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
+Before anyone can call a Confluence Cloud tool, it must be approved, added to a toolset, and bound to an access profile. See [Govern tools and toolsets](/product/admin/tools-and-toolsets). Start with a read-only toolset, then add write and delete tools as you need them.
 
-Before anyone can call a Confluence tool, it must be approved, added to a toolset, and bound to an access profile. Continue to [Govern tools and toolsets](/product/admin/tools-and-toolsets) to set this up.
+## Verify the connection
 
-<Note>
-Tool discovery runs even if your credentials are incorrect, so seeing discovered tools doesn't confirm that authentication is working. You confirm your Confluence credentials when an approved user successfully calls a Confluence tool from their AI client.
-</Note>
-
-## Manage your Confluence credentials
-
-- **Rotate the OAuth client secret** in the Atlassian Developer Console under your integration's **Settings** tab, then update the secret on the server's authentication settings in C1.
-- **Rotate an API token** by creating a new token in Atlassian with the same scopes and updating it in C1, then revoking the old one. Create the new token before the current one expires.
-- **Adjust access** by editing the integration's Confluence scopes on the **Permissions** tab in the Atlassian Developer Console. For an API token, create a replacement token with different scopes.
-
-## Troubleshooting Confluence authorization and scopes
-
-Most Confluence tool errors that mention authorization come from a scope that is missing on your OAuth 2.0 integration or in C1.
-
-<AccordionGroup>
-<Accordion title="Search tools fail with 'Unauthorized; scope does not match'">
-
-The search tools need `read:content-details:confluence`. Without it, Confluence returns `401` with `Unauthorized; scope does not match` while the other Confluence tools keep working, so the error can look like an expired login. Retrying doesn't help.
-
-To enable search, add the scope in both places, then reconnect:
+Tool discovery doesn't use your Atlassian credentials, so a populated **Tools** tab doesn't prove the connection works. Confirm it with one real call:
 
 <Steps>
 <Step>
-In the Atlassian Developer Console, open your integration's **Permissions** tab, select **Configure** next to **Confluence API**, and add `read:content-details:confluence`.
+Approve a read-only tool, such as the tool that lists spaces or runs a CQL search, and add it to a toolset you can use.
 </Step>
 <Step>
-In C1, open the Confluence server's authentication settings and add `read:content-details:confluence` to the scopes field if it isn't listed.
-</Step>
-<Step>
-Have each user reconnect their Atlassian account so their new authorization includes the scope.
+From your AI client, ask for your Confluence spaces or search for a page you know exists. With per-user OAuth, connect your Atlassian account when prompted.
 </Step>
 </Steps>
 
-If you authenticate with an API token, the scopes are fixed when the token is created. Create a new token that includes `read:content-details:confluence`, then replace the token in C1's authentication settings.
+A response with your Confluence data confirms that authentication, scopes, and your Cloud ID are correct.
 
-</Accordion>
-<Accordion title="Authorization fails with 'Something went wrong'">
+## Troubleshoot the Confluence Cloud MCP server
 
-C1 requested a scope that isn't enabled on your integration. Compare the scopes in C1's authentication settings with the integration's Confluence scopes on the **Permissions** tab, enable any that are missing, and have the user connect again.
+These are the most common setup problems and their fixes:
 
-</Accordion>
-</AccordionGroup>
+| Symptom | Cause and fix |
+| :--- | :--- |
+| Atlassian shows an error page during sign-in | C1 requested a scope the integration doesn't have. Add the scope on the integration's **Permissions** tab, or remove it from C1. |
+| Atlassian reports a callback or redirect URL mismatch | The integration's **Callback URL** doesn't exactly match your C1 tenant's region. |
+| Only the integration's owner can connect | Sharing is off. Turn it on in the integration's **Distribution** tab. |
+| Create, update, or delete tools return an authorization error | The optional scopes for those tools are missing. Add them, then have users reconnect. |
+| Every call returns an authorization error with an API token | The token expired, was revoked, or lacks a default scope. Create a new token. |
+| A call returns a permission or not-found error | The Atlassian account behind the call can't access that space or page in Confluence. |
+
+## Limits and formats of the Confluence Cloud tools
+
+These details affect how agents work with Confluence Cloud:
+
+- **Some Confluence actions aren't available.** The server doesn't move or copy pages, watch content, read or change content restrictions, use templates, archive content, or upload attachments.
+- **Reads return no content body unless asked.** To get page or comment text, an agent requests a body format such as `storage` (Confluence's XHTML-based format), `atlas_doc_format` (Atlassian Document Format), or `view` (rendered HTML). Writes send the body as a `representation`, such as `storage`, and a `value`.
+- **Search uses CQL**, for example `type = page AND space = ENG AND text ~ "release"`.
+
+## Manage your Confluence Cloud credentials
+
+- **Rotate the OAuth client secret** on the integration's **Settings** tab in the Atlassian Developer Console, then update it in the server's authentication settings in C1.
+- **Rotate an API token** by creating a new token with the same scopes, updating it in C1, and then revoking the old one. Do this before the current token expires.
+- **Add optional scopes** on the integration's **Permissions** tab first, then in C1's scopes field. Existing connections keep their old scopes until each user reconnects their Atlassian account; until then, the new tools return authorization errors for that user.
+- **Remove scopes** from C1's scopes field first, then from the integration.
