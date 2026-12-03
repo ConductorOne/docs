@@ -1,0 +1,238 @@
+---
+title: "Set up an IBM RACF connector"
+og:title: "Set up an IBM RACF connector"
+description: "C1 provides identity governance and just-in-time provisioning for IBM RACF. Integrate your IBM RACF instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
+og:description: "C1 provides identity governance and just-in-time provisioning for IBM RACF. Integrate your IBM RACF instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
+sidebarTitle: "IBM RACF"
+---
+
+<Warning>
+The IBM RACF connector is available as a self-hosted connector only. It runs in your network and connects to the z/OS LDAP server.
+</Warning>
+
+{/* AUTO-GENERATED:START - capabilities
+     Generated from baton_capabilities.json. Do not edit manually. */}
+
+## Capabilities
+
+The IBM RACF connector syncs the following resources:
+
+| Resource | Sync | Provision |
+| :--- | :--- | :--- |
+| Accounts | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Groups | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+
+{/* AUTO-GENERATED:END - capabilities */}
+
+**Additional functionality:**
+
+The IBM RACF connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning) and password rotation.
+
+**Notes:**
+- Group provisioning connects users to and removes users from RACF groups.
+- New accounts need a user ID (1–8 characters of A-Z, 0-9, @, # or $; users who log on to TSO need one that does not start with a digit) and an existing default group. Passwords are at most 8 characters and are set as expired unless the connector is configured to set them as not expired (`BATON_RACF_PASSWORD_NOEXPIRED`) and the request does not force a change at next logon. Setting them as not expired needs system SPECIAL or UPDATE access to the FACILITY profile IRR.PASSWORD.RESET; group-SPECIAL is not enough.
+- Disabled accounts are revoked RACF users: their revoke date has passed and no later resume date has been reached, or their RACF attributes include REVOKE or REVOKED. Users with the PROTECTED attribute sync as service accounts.
+
+### Connector actions
+
+Connector actions are custom capabilities that extend C1 automations with app-specific operations. Which automation step offers an action is determined by the action itself:
+
+| Automation step | Actions offered | How the target is selected |
+|-----------------|-----------------|----------------------------|
+| [Account lifecycle action](/product/admin/automations-steps-reference#account-lifecycle-action) | `enable_user`, `disable_user` | The step's own **Target account** selector — either the account in context or a specific account. |
+
+| Action name | Additional fields | Description |
+|-------------|-------------------|-------------|
+| enable_user | `user_id` (string, required) | Resumes a revoked RACF user |
+| disable_user | `user_id` (string, required) | Revokes a RACF user. The user profile and its group connections are kept. |
+
+## Gather IBM RACF credentials
+
+<Warning>
+The connector signs in to the z/OS LDAP server as a RACF user and runs every operation with that user's RACF authority. You need a RACF security administrator to create the user and to confirm that the LDAP server exposes the RACF database through its SDBM backend.
+</Warning>
+
+### Create a RACF user for C1
+
+<Steps>
+  <Step>
+    Confirm with your z/OS administrator that the IBM z/OS LDAP server is running with the SDBM backend configured, and note:
+
+    - The LDAP URL (`ldaps://host:port`, or `ldap://host:port` with StartTLS). Over plain `ldap://` without StartTLS, the connector's password and provisioned passwords are sent unencrypted.
+    - The SDBM suffix, for example `cn=RACFDB`.
+    - The CA certificate that signed the LDAP server certificate, if it is issued by an internal CA.
+  </Step>
+
+  <Step>
+    Create a RACF user for the connector with a password or password phrase, for example `C1CONN`.
+  </Step>
+
+  <Step>
+    Grant the user READ access to the LDAP server's APPL class profile, so it can bind to the LDAP server.
+  </Step>
+
+  <Step>
+    Give the user the SPECIAL attribute, or group-SPECIAL over the groups that own the profiles in scope. The connector needs this authority both to list profiles and to provision. If the user cannot see any user or group profiles, the sync fails with an error ending in "the bound user lacks RACF authority to search these profiles". If you narrow a group-SPECIAL user's scope, C1 treats the profiles that dropped out as removed. If you do not want C1 to provision, leave `BATON_PROVISIONING` out of the connector configuration.
+  </Step>
+</Steps>
+
+That's it! Next, configure the connector.
+
+## Configure the IBM RACF connector
+
+<Warning>
+To complete this task, you'll need:
+
+- The **Connector Administrator** or **Super Administrator** role in C1
+- The LDAP URL, SDBM suffix, and the RACF user ID and password you gathered above
+</Warning>
+
+<Tabs>
+  <Tab title="Self-hosted">
+    Follow these instructions to use the [IBM RACF](https://github.com/conductorone/baton-racf) connector, hosted and run in your own environment.
+
+    When running in service mode on Kubernetes, a self-hosted connector maintains an ongoing connection with C1, automatically syncing and uploading data at regular intervals. This data is immediately available in the C1 UI for access reviews and access requests.
+
+    ### Resources
+
+    - [Download center](https://dist.conductorone.com/ConductorOne/baton-racf)
+    - [GitHub repository](https://github.com/conductorone/baton-racf)
+
+    ### Step 1: Set up a new IBM RACF connector
+
+    <Steps>
+      <Step>
+        In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+      </Step>
+
+      <Step>
+        Search for **Baton** and click **Add**.
+      </Step>
+
+      <Step>
+        Choose how to set up the new IBM RACF connector:
+
+        - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
+        - Add the connector to a managed app (select from the list of existing managed apps)
+        - Create a new managed app
+      </Step>
+
+      <Step>
+        Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
+
+        If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+      </Step>
+
+      <Step>
+        Click **Next**.
+      </Step>
+
+      <Step>
+        In the **Settings** area of the page, click **Edit**.
+      </Step>
+
+      <Step>
+        Click **Rotate** to generate a new Client ID and Secret.
+
+        Carefully copy and save these credentials. We'll use them in Step 2.
+      </Step>
+    </Steps>
+
+    ### Step 2: Create Kubernetes configuration files
+
+    Create two Kubernetes manifest files for your IBM RACF connector deployment:
+
+    #### Secrets configuration
+
+    ```yaml expandable
+    # baton-racf-secrets.yaml
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: baton-racf-secrets
+    type: Opaque
+    stringData:
+      # C1 credentials
+      BATON_CLIENT_ID: <C1 client ID>
+      BATON_CLIENT_SECRET: <C1 client secret>
+
+      # IBM RACF credentials
+      BATON_RACF_URL: <ldaps://host:port of the z/OS LDAP server>
+      BATON_RACF_SUFFIX: <SDBM suffix, for example cn=RACFDB>
+      BATON_RACF_BIND_USER_ID: <RACF user ID of the connector>
+      BATON_RACF_PASSWORD: <password or password phrase of that user>
+
+      # Optional: PEM CA certificate of the LDAP server, when issued by an internal CA
+      # BATON_RACF_CA_CERT: |
+      #   -----BEGIN CERTIFICATE-----
+      #   ...
+      #   -----END CERTIFICATE-----
+
+      # Optional: upgrade an ldap:// URL to TLS
+      # BATON_RACF_START_TLS: "true"
+
+      # Optional: set provisioned and rotated passwords as not expired
+      # BATON_RACF_PASSWORD_NOEXPIRED: "true"
+
+      # Optional: include if you want C1 to provision access using this connector
+      BATON_PROVISIONING: "true"
+    ```
+
+    Use `BATON_RACF_BIND_DN` instead of `BATON_RACF_BIND_USER_ID` when the connector must bind with a DN other than `racfid=<user ID>,profiletype=User,<SDBM suffix>`.
+
+    See the connector's README or run `--help` to see all available configuration flags and environment variables.
+
+    #### Deployment configuration
+
+    ```yaml expandable
+    # baton-racf.yaml
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: baton-racf
+      labels:
+        app: baton-racf
+    spec:
+      selector:
+        matchLabels:
+          app: baton-racf
+      template:
+        metadata:
+          labels:
+            app: baton-racf
+            baton: "true"
+            baton-app: racf
+        spec:
+          containers:
+          - name: baton-racf
+            image: public.ecr.aws/conductorone/baton-racf:latest
+            imagePullPolicy: IfNotPresent
+            env:
+            - name: BATON_HOST_ID
+              value: baton-racf
+            envFrom:
+            - secretRef:
+                name: baton-racf-secrets
+    ```
+
+    ### Step 3: Deploy the connector
+
+    <Steps>
+      <Step>
+        Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
+      </Step>
+
+      <Step>
+        Check that the connector data uploaded correctly. In C1, click **Applications**. On the **Managed apps** tab, locate and click the name of the application you added the IBM RACF connector to. IBM RACF data should be found on the **Entitlements** and **Accounts** tabs.
+      </Step>
+    </Steps>
+
+    **Done.** Your IBM RACF connector is now pulling access data into C1.
+  </Tab>
+</Tabs>
+
+---
+
+<Tip>
+All versions of this connector are available at [dist.conductorone.com](https://dist.conductorone.com/ConductorOne/baton-racf).
+</Tip>
