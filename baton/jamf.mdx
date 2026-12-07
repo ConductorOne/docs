@@ -1,8 +1,8 @@
 ---
 title: "Set up a Jamf connector"
 og:title: "Set up a Jamf connector"
-description: "ConductorOne provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with ConductorOne to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
-og:description: "ConductorOne provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with ConductorOne to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
+description: "C1 provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
+og:description: "C1 provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
 sidebarTitle: "Jamf"
 ---
 
@@ -26,18 +26,40 @@ The Jamf connector syncs the following resources:
 {/* AUTO-GENERATED:END - capabilities */}
 
 **Notes:**
-- Jamf has two distinct account types: **Users** (directory users) and **User Accounts** (Jamf Pro console admins). The connector can only create **one** of these types per connector instance — set by the **Account Provisioning Target** configuration field. Deletion works for both types regardless of this setting. Created accounts are `Enabled`, `Full Access`, and default to the `Auditor` privilege set; a random password is generated and returned once, as plaintext. See [Jamf account privileges](#jamf-account-privileges) below for the privileges this requires.
+- **Users** and **User Accounts**: C1 creates only one of the two types per connector, chosen with the **Account Provisioning Target** configuration field. See [Account provisioning](#account-provisioning).
 - **User Groups**: Grant/Revoke adds or removes a Jamf user from a **static** User Group only — Smart User Groups are rejected.
-- **Sites**: Grant/Revoke is only supported for the `user` principal — a Jamf user's site membership is a true multi-valued list. `userGroup`/`userAccount`/`group` site membership remains sync-only (each of those objects can only belong to one site at a time, so granting a new one would silently displace the old one instead of adding a membership).
-- **Managed Devices**: Grant/Revoke sets or clears a device's `assigned` user (computer or mobile device) — single-valued, so granting to a new user displaces whichever user was previously assigned. Devices with no assignee expose no grantable `assigned` entitlement. Computers use the Jamf Pro v4 computers-inventory API: Grant overwrites the assignee's username, name, email, position and phone with the new user's values (Jamf never auto-populates these for computers), and Revoke clears all five. Mobile devices take these fields from the directory user automatically — Grant only sets the username, and Revoke clears it (and everything Jamf derived from it) by clearing the username.
-- **Groups** (Jamf Pro admin account groups): Grant/Revoke a `userAccount` with **Group Access** only — a **Full** or **Site Access** account's rights come from its own privilege_set, not its groups, so Grant rejects adding one. A group with no members cannot receive its first member through the connector, and Revoke on such a group returns a retryable error instead of reporting success (an ambiguous empty read is never written over, or assumed to mean someone was removed). Do not use Grant/Revoke on directory (LDAP) groups: their membership is managed by the directory and the connector does not detect them.
-- **Roles**: Grant/Revoke sets or clears a `userAccount` or `group`'s role — the three built-in privilege sets (`Administrator`, `Auditor`, `Enrollment Only`) and every individual privilege are grantable; `Custom` itself is not a role you grant directly. Revoke moves the principal to `Custom` with only the `Read License Information` privilege (Jamf's lowest access, and not itself revocable). Individual privileges can only be granted while the principal is already `Custom`: revoke the current set first, then grant the individual privileges. **Group Access** accounts are rejected for Role Grant/Revoke — assign the role to the group instead. Changing a **Full** or **Site Access** account's role removes it from any admin group it belonged to (that membership granted it nothing).
+- **Sites**: Grant/Revoke is only supported for the `user` principal — a Jamf user's site membership is a true multi-valued list. `userGroup`/`userAccount`/`group` site membership remains sync-only.
+- **Managed Devices**: Grant/Revoke sets or clears a device's `assigned` user (computer or mobile device) — single-valued, so granting to a new user displaces whichever user was previously assigned. Every device exposes the `assigned` entitlement, including devices with no assignee. Computers use the Jamf Pro v4 computers-inventory API: Grant overwrites the assignee's username, name, email, position and phone with the new user's values (Jamf never auto-populates these for computers), and Revoke clears all five. Mobile devices take these fields from the directory user automatically — Grant only sets the username, and Revoke clears it (and everything Jamf derived from it) by clearing the username.
+- **Groups** (Jamf Pro admin account groups): Grant/Revoke a `userAccount` with **Group Access** only — a **Full** or **Site Access** account's rights come from its own privilege_set, not its groups, so Grant rejects adding one. For accounts C1 creates, set the **Access Level** account creation field to `Group Access`. Do not use Grant/Revoke on directory (LDAP) groups: their membership is managed by the directory and the connector does not detect them.
+- **Roles**: Grant/Revoke sets or clears a `userAccount` or `group`'s role — the three built-in privilege sets (`Administrator`, `Auditor`, `Enrollment Only`) and every individual privilege are grantable; `Custom` itself is not a role you grant directly. Revoke moves the principal to `Custom` with only the `Read License Information` privilege, which can't be revoked itself. Individual privileges can only be granted while the principal is already `Custom`: revoke the current set first, then grant the individual privileges. A principal with a built-in set already holds each of its privileges: granting one succeeds without a change, and revoking one fails with `its privilege set includes it; change the privilege set instead`. **Group Access** accounts are rejected for Role Grant/Revoke — assign the role to the group instead. Changing a **Full** or **Site Access** account's role removes it from any admin group it belonged to.
 
 <Note>
-**Managed Devices is opt-in.** This resource type is off by default in C1 so existing connectors keep working after upgrading. Enable it by selecting the **Managed Device** resource type in the connector's sync configuration. Self-hosted runs sync it unless `--sync-resource-types`/`$BATON_SYNC_RESOURCE_TYPES` leaves it out. When enabled, the Jamf account used by the connector must additionally have the **Read Computers** and **Read Mobile Devices** privileges, or the sync will fail.
+**Managed Devices is opt-in.** This resource type is off by default in C1 so existing connectors keep working after upgrading. Enable it by selecting the **Managed Device** resource type in the connector's sync configuration. Self-hosted connectors follow the same selection. A command-line run that isn't connected to C1 syncs it unless `--sync-resource-types`/`$BATON_SYNC_RESOURCE_TYPES` leaves it out. When enabled, the Jamf account used by the connector must additionally have the **Read Computers** and **Read Mobile Devices** privileges, or the sync will fail.
 </Note>
 
-Tested with Jamf Pro 11.32.1. Managed Devices use the Jamf Pro API v4 computers-inventory and v2 mobile-devices endpoints.
+Requires Jamf Pro 11.26.0 or later (Managed Devices: 11.30.0).
+
+## Account provisioning
+
+The Jamf connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
+
+Jamf has two account types, and each connector creates only one of them. Choose it with the **Account Provisioning Target** configuration field: `user` (the default) creates directory **Users**, and `userAccount` creates Jamf Pro console admins (**User Accounts**). Deprovisioning deletes either type, except the account the connector signs in with. New accounts are enabled. A User Account gets a random password; a User has no password.
+
+### Fields
+
+**Access Level** is required for a User Account. All other fields are optional.
+
+| Field | Account type | Values | If empty |
+| :--- | :--- | :--- | :--- |
+| **Full Name** | Both | Any text | Not set |
+| **Email** | Both | An email address | Not set |
+| **Access Level** | User Accounts | `"Full Access"` or `"Group Access"` | Required |
+
+- **Access Level** decides which grants work once the account exists: `Group Access` for an account that gets access from Jamf admin groups (grant the **Group** entitlement), `Full Access` for an account that gets roles or privileges (grant the **Role** entitlement).
+- Mappings are CEL expressions. To choose **Access Level** from what was requested, map it to `requested_entitlement.app_resource_type == "group" ? "Group Access" : "Full Access"` (`app_resource_type` is the requested resource type's name in lowercase). A fixed value keeps its quotes, for example `"Group Access"`.
+- **Access Level** is case-sensitive, and a missing or unknown value fails the request before it reaches Jamf.
+
+The privileges the connector's Jamf account needs are in [Jamf account privileges](#jamf-account-privileges). If Jamf rejects a request, the task shows Jamf's reason.
 
 ## Gather Jamf credentials 
 
@@ -63,6 +85,8 @@ Give the user you create full access to the Jamf Pro instance and the Administra
 ### (Optional) Create an API client
 
 Instead of a user account, the connector can authenticate with a Jamf Pro API client. See [API Roles and Clients](https://learn.jamf.com/bundle/jamf-pro-documentation-current/page/API_Roles_and_Clients.html) in the Jamf documentation.
+
+An API client can't hold the **Administrator** privilege set, even with every privilege, so it can't grant the `Administrator`, `Auditor` or `Enrollment Only` roles or add members to admin groups that use them. For those, authenticate with the username and password of an account that has the Administrator privilege set.
 
 <Steps>
 <Step>
@@ -91,20 +115,26 @@ The **Administrator** privilege set covers everything. For least privilege, gran
 | Sync users | `Read User` |
 | Sync user accounts and groups | `Read Accounts` |
 | Sync user groups | `Read Static User Groups`, `Read Smart User Groups` (Smart is only needed when smart groups exist — it's checked per group) |
-| Sync sites | `Read Sites`, `Read User`, `Read Static User Groups`, `Read Smart User Groups`, `Read Accounts` (site grants are built by reading users, user groups and accounts) |
+| Sync sites | `Read Sites`, `Read Accounts` |
 | Sync roles | `Read API Roles`, `Read Accounts` |
-| Sync managed devices (opt-in) | `Read Computers`, `Read Mobile Devices`, `Read User` (needed even if `user` isn't synced) |
+| Sync managed devices (opt-in) | `Read Computers`, `Read Mobile Devices` |
 | Create/delete users | `Create User` and `Read User` (the connector reads the user back after creating); `Delete User` |
 | Create/delete user accounts | `Create Accounts` and `Read Accounts`; `Delete Accounts` |
-| Group Grant/Revoke (`userAccount` principal) | `Read Accounts`, `Update Accounts` |
+| Group Grant/Revoke (`userAccount` principal) | `Read Accounts`, `Update Accounts`, `Read Account Groups` |
 | Role Grant/Revoke (`userAccount`/`group` principal) | `Read Accounts`, `Update Accounts` (`Read API Roles` is not needed for writes) |
 | User Group Grant/Revoke (static group) | `Read Static User Groups`, `Update Static User Groups` |
 | Site Grant/Revoke (`user` principal) | `Read User`, `Update User` |
 | Managed Device Grant/Revoke | Computers: `Read Computers`, `Update Computers`, `Read User`. Mobile devices: `Read Mobile Devices`, `Update Mobile Devices`, `Read User`, plus `Assign Users to Mobile Devices` to Grant (clearing the assignee on Revoke doesn't need it) |
 
-`Read Accounts`/`Create Accounts`/`Update Accounts`/`Delete Accounts` cover both admin user accounts and admin groups — Jamf has no separate privilege for account groups. Every write path reads the object first, so each `Update` privilege above needs its `Read` counterpart too.
+`Read Accounts`/`Create Accounts`/`Update Accounts`/`Delete Accounts` cover both admin user accounts and admin groups; reading a group's members for Group Grant/Revoke needs `Read Account Groups`. Every write path reads the object first, so each `Update` privilege above needs its `Read` counterpart too.
 
-Jamf reports a missing privilege differently depending on which API it uses: the Classic API (`/JSSResource` — Users, Accounts, Static User Groups) answers with HTTP 401, and the Jamf Pro API (`/api/v1`, `/api/v2`, `/api/v4` — the roles catalog, Computers, Mobile Devices) with HTTP 403. The connector reports both as a permission error.
+Without the Administrator privilege set, Jamf only lets an account or API client hand out privileges it holds itself:
+
+- Granting or revoking an `Administrator`, `Auditor` or `Enrollment Only` role, and adding or removing a member of a group that has one of them, need the Administrator privilege set, which an API client can't hold.
+- Changing a `Custom` account or group, including adding or removing a group member, needs every privilege it holds, including `Read License Information`, which every `Custom` set keeps.
+- Deleting an account needs neither.
+
+A missing privilege fails the sync or the operation with a permission error.
 
 ## Configure the Jamf connector
 
@@ -162,7 +192,7 @@ Choose an authentication method and enter its fields:
 Both methods also take:
 
 - **Instance URL**: The base URL of your Jamf Pro instance, including `https://` (for example `https://yourcompany.jamfcloud.com`).
-- **Account Provisioning Target** (optional): Which Jamf account type ConductorOne should create when provisioning accounts — **user** (default) creates directory users, **userAccount** creates Jamf Pro console admin accounts. Only one type can be created at a time per connector instance.
+- **Account Provisioning Target** (optional): Which Jamf account type C1 should create when provisioning accounts — **user** (default) creates directory users, **userAccount** creates Jamf Pro console admin accounts. Only one type can be created at a time per connector instance.
 </Step>
 
 {/* AUTO-GENERATED:END - config-params */}
@@ -185,8 +215,8 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
+* [GitHub repository](https://github.com/conductorone/baton-jamf): Access the source code, report issues, or contribute to the project.
 * [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-jamf): For stable binaries (Windows/Linux/macOS) and container images.
-* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-jamf): Pre-built binaries for `baton-jamf`.
 
 ### Step 1: Set up a new Jamf connector
 
