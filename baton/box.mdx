@@ -20,6 +20,38 @@ sidebarTitle: "Box"
 
 {/* AUTO-GENERATED:END - capabilities */}
 
+### Connector actions
+
+Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step. Enabling and disabling accounts uses the [Account lifecycle action](/product/admin/automations-steps-reference#account-lifecycle-action) step.
+
+| Action name | Additional fields | Description |
+|-------------|-------------------|-------------|
+| update_profile | `user_id` (string, required)<br/>`name` (string, optional)<br/>`login` (string, optional) | Updates a user's name and/or login (email address). At least one of `name` or `login` is required. |
+| disable_user | `user_id` (string, required) | Sets a user's status to inactive. Reversible with `enable_user`. |
+| enable_user | `user_id` (string, required) | Sets a user's status back to active. Fails for users who are still pending email confirmation. |
+| transfer_user_files | `user_id` (string, required)<br/>`target_user_id` (string, required)<br/>`notify` (boolean, optional) | Moves all files and folders the source user owns into a new folder in the target user's account. Box names the folder after the source user (for example `{login} - {name}'s Files and Folders`) and adds a suffix such as ` (1)` when that name is taken. The target user must exist, be active, and differ from the source user. `notify` controls whether Box sends email notifications about the transfer and defaults to `false`. Returns `status`, `folder_id`, and `folder_name`. |
+
+#### Transfer status
+
+`transfer_user_files` waits up to 2.5 minutes for Box to finish and returns one of two statuses:
+
+- `status: completed`: Box finished the transfer. `folder_id` and `folder_name` identify the new folder in the target user's account.
+- `status: in_progress`: Box hasn't answered within the wait. Box documents that a transfer keeps running when its own gateway times out, and the connector expects the same when it stops waiting. Box emails the enterprise admins when the transfer completes. `folder_id` and `folder_name` are empty, because the connector can't know the folder's final name until Box creates it.
+
+Box doesn't document what happens if `transfer_user_files` runs again for the same source user while a transfer is still `in_progress`.
+
+A Box error, such as a transfer blocked by an information barrier (`forbidden_by_policy`), fails the action. So does a connection that drops after the request was sent, because the connector can't tell whether Box received it. Check the target user's account for a new folder named after the source user before you retry.
+
+<Warning>
+Unless **Keep users who still own content** is on, deprovisioning a Box account also deletes the files and folders the user still owns. Do not deprovision the source user while a transfer is `in_progress`, or content that has not moved yet is lost. In an offboarding automation, branch on `status` and add a wait before deprovisioning when it is `in_progress`.
+</Warning>
+
+To make deprovisioning safe even without a wait, turn on **Keep users who still own content** (`disable-force-delete`) in the connector settings. The connector then asks Box not to delete a user who still owns files or folders, so the deprovisioning step fails instead of deleting that content. Retry it once the transfer has finished.
+
+We recommend turning this setting on. Connectors that existed before the setting was added keep it off until you turn it on, so check it in the connector settings.
+
+`transfer_user_files` needs the **Read and write all files and folders stored in Box** application scope (see [Configure your Box app and gain approval](#configure-your-box-app-and-gain-approval)). If you add the scope to an existing app, a Box Admin must re-approve the app. Box does not allow transferring content to or from other admins or co-admins.
+
 ## Gather Box credentials
 
 Configuring the connector requires you to pass in credentials generated in Box. Gather these credentials before you move on.
@@ -63,6 +95,7 @@ A user with an administrator role in Box and two-factor authentication set on th
 	- Manage groups
 	- Manage enterprise properties
 	- Grant read resource
+	- Read and write all files and folders stored in Box (only needed for the `transfer_user_files` action)
     </Step>
     <Step>
     In the **Application Access** area, select **App + Enterprise Access**.
@@ -174,6 +207,9 @@ A user with an administrator role in Box and two-factor authentication set on th
     Enter the enterprise ID into the **Enterprise ID** field.
     </Step>
     <Step>
+    Make sure **Keep users who still own content** is on (recommended), so deprovisioning doesn't delete a user's remaining files and folders. See [Transfer status](#transfer-status).
+    </Step>
+    <Step>
     Click **Save**.
     </Step>
     <Step>
@@ -249,6 +285,13 @@ stringData:
   BATON_BOX_CLIENT_ID: <Client ID used to authenticate to the Box API>
   BATON_BOX_CLIENT_SECRET: <Client secret used to authenticate to the Box API>
   BATON_ENTERPRISE_ID: <ID of your Box app>
+
+  # Recommended: refuse to delete users who still own files or folders.
+  # If unset or "false", deleting a user also deletes the content they still own.
+  BATON_DISABLE_FORCE_DELETE: "true"
+
+  # Required to enable provisioning and connector actions
+  BATON_PROVISIONING: "true"
 ```
 
 Run `--help` to see all available configuration flags and environment variables.
