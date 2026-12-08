@@ -1,0 +1,347 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  C1 AWS connector setup. Creates the IAM role C1 assumes in this account and,
+  optionally, an IAM role in every member account of the organization through a
+  service-managed StackSet.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: C1 connection }
+        Parameters: [ExternalId, TrustedPrincipalArn, RoleName]
+      - Label: { default: Permissions }
+        Parameters: [EnableProvisioning]
+      - Label: { default: AWS Organizations (deploy from the management account) }
+        Parameters: [MemberRoleName, MemberAccountTargets]
+
+Parameters:
+  ExternalId:
+    Type: String
+    Description: External ID shown on the C1 AWS connector page.
+    MinLength: 2
+    MaxLength: 1224
+    AllowedPattern: '[\w+=,.@:\/-]+'
+  TrustedPrincipalArn:
+    Type: String
+    Default: arn:aws:iam::765656841499:role/ConductorOneService
+    Description: C1 service role allowed to assume the role. Keep the default unless C1 tells you otherwise.
+  RoleName:
+    Type: String
+    Default: ConductorOneIntegration
+    MaxLength: 64
+    Description: Name of the role C1 assumes. Paste the RoleArn output into the connector.
+  EnableProvisioning:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+    Description: Grant the write permissions C1 needs to provision and deprovision access.
+  MemberRoleName:
+    Type: String
+    Default: ""
+    MaxLength: 64
+    Description: >-
+      Leave empty for a single account. With AWS Organizations, the role C1 assumes in each
+      member account. Set the connector's "IAM assume role name" to the same value.
+  MemberAccountTargets:
+    Type: String
+    Default: ""
+    AllowedPattern: '^((r-[0-9a-z]{4,32}|ou-[0-9a-z]{4,32}-[0-9a-z]{8,32})(,(r-[0-9a-z]{4,32}|ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}))*)?$'
+    ConstraintDescription: Comma-separated root ID (r-xxxx) or OU IDs (ou-xxxx-xxxxxxxx), with no spaces.
+    Description: >-
+      Comma-separated organization root ID (r-xxxx) or OU IDs (ou-xxxx). When set, this stack
+      creates MemberRoleName in every account under them, including accounts added later.
+      Leave empty to create member roles yourself (for example OrganizationAccountAccessRole).
+
+Rules:
+  MemberTargetsNeedNewRoleName:
+    RuleCondition: !Not [!Equals [!Ref MemberAccountTargets, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref MemberRoleName, ""]]
+        AssertDescription: Set MemberRoleName when MemberAccountTargets is set.
+      - Assert: !Not [!Equals [!Ref MemberRoleName, OrganizationAccountAccessRole]]
+        AssertDescription: OrganizationAccountAccessRole already exists in member accounts; choose a new MemberRoleName.
+
+Conditions:
+  Provisioning: !Equals [!Ref EnableProvisioning, "true"]
+  UsesMemberRoles: !Not [!Equals [!Ref MemberRoleName, ""]]
+  CreatesMemberRoles: !Not [!Equals [!Ref MemberAccountTargets, ""]]
+
+Resources:
+  ConductorOneRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Assumed by C1 to sync and provision AWS access.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Ref TrustedPrincipalArn }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: ConductorOnePermissions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ConductorOneReadAccess
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - iam:GetGroup
+                  - iam:GetAccessKeyLastUsed
+                  - iam:GetLoginProfile
+                  - iam:GetRole
+                  - iam:ListAccountAliases
+                  - iam:ListGroups
+                  - iam:ListRoles
+                  - iam:ListUsers
+                  - identitystore:ListGroupMemberships
+                  - identitystore:GetGroupMembershipId
+                  - identitystore:ListGroups
+                  - identitystore:ListUsers
+                  - organizations:DescribeAccount
+                  - organizations:DescribeOrganization
+                  - organizations:ListAccounts
+                  - organizations:ListOrganizationalUnitsForParent
+                  - organizations:ListParents
+                  - organizations:ListRoots
+                  - organizations:ListTagsForResource
+                  - iam:ListUserTags
+                  - iam:ListRoleTags
+                  - sso:DescribePermissionSet
+                  - sso:GetInlinePolicyForPermissionSet
+                  - sso:ListAccountAssignments
+                  - sso:ListCustomerManagedPolicyReferencesInPermissionSet
+                  - sso:ListInstances
+                  - sso:ListManagedPoliciesInPermissionSet
+                  - sso:ListPermissionSets
+                  - sso:ListPermissionSetsProvisionedToAccount
+                  - iam:GetUser
+                  - iam:ListAccessKeys
+                  - iam:ListSigningCertificates
+                  - iam:ListSSHPublicKeys
+                  - iam:ListServiceSpecificCredentials
+                  - iam:ListMFADevices
+                  - iam:ListUserPolicies
+                  - iam:ListAttachedUserPolicies
+                  - iam:ListGroupsForUser
+              - Sid: SSOUserLastLogin
+                Effect: Allow
+                Resource: "*"
+                Action: cloudtrail:LookupEvents
+              - Sid: IAMListPermissions
+                Effect: Allow
+                Resource: "*"
+                Action: [iam:ListRoles, iam:ListPolicies]
+              - Sid: SyncIAMPolicyDocuments
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                  - iam:ListUserPolicies
+                  - iam:ListRolePolicies
+                  - iam:ListGroupPolicies
+                  - iam:GetUserPolicy
+                  - iam:GetRolePolicy
+                  - iam:GetGroupPolicy
+                  - iam:ListAttachedUserPolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListAttachedGroupPolicies
+              - Sid: ReadSSOSAMLProvider
+                Effect: Allow
+                Resource: !Sub arn:${AWS::Partition}:iam::*:saml-provider/AWSSSO_*_DO_NOT_DELETE
+                Action: iam:GetSAMLProvider
+              - !If
+                - Provisioning
+                - Sid: ConductorOneProvisionAccess
+                  Effect: Allow
+                  Resource: "*"
+                  Action:
+                    - iam:AddUserToGroup
+                    - iam:RemoveUserFromGroup
+                    - iam:CreateUser
+                    - sso:CreateAccountAssignment
+                    - sso:DeleteAccountAssignment
+                    - identitystore:CreateGroupMembership
+                    - identitystore:DeleteGroupMembership
+                    - identitystore:CreateUser
+                    - identitystore:DeleteUser
+                    - sso:DescribeAccountAssignmentCreationStatus
+                    - sso:DescribeAccountAssignmentDeletionStatus
+                    - iam:DeleteLoginProfile
+                    - iam:DeleteAccessKey
+                    - iam:DeleteSigningCertificate
+                    - iam:DeleteSSHPublicKey
+                    - iam:DeleteServiceSpecificCredential
+                    - iam:DeactivateMFADevice
+                    - iam:DeleteUserPolicy
+                    - iam:DetachUserPolicy
+                    - iam:DeleteUser
+                    - iam:TagUser
+                - !Ref AWS::NoValue
+              - !If
+                - Provisioning
+                - Sid: AccessToSSOProvisionedRoles
+                  Effect: Allow
+                  Resource: !Sub arn:${AWS::Partition}:iam::*:role/aws-reserved/sso.amazonaws.com/*
+                  Action:
+                    - iam:AttachRolePolicy
+                    - iam:CreateRole
+                    - iam:DeleteRole
+                    - iam:DeleteRolePolicy
+                    - iam:DetachRolePolicy
+                    - iam:ListAttachedRolePolicies
+                    - iam:ListRolePolicies
+                    - iam:PutRolePolicy
+                    - iam:UpdateRole
+                    - iam:UpdateRoleDescription
+                - !Ref AWS::NoValue
+              - !If
+                - Provisioning
+                - Sid: IAMPolicyProvisioning
+                  Effect: Allow
+                  Resource: "*"
+                  Action:
+                    - iam:AttachUserPolicy
+                    - iam:AttachRolePolicy
+                    - iam:AttachGroupPolicy
+                    - iam:DetachUserPolicy
+                    - iam:DetachRolePolicy
+                    - iam:DetachGroupPolicy
+                    - iam:DeleteUserPolicy
+                    - iam:DeleteRolePolicy
+                    - iam:DeleteGroupPolicy
+                - !Ref AWS::NoValue
+              - !If
+                - UsesMemberRoles
+                - Sid: AssumeMemberAccountRole
+                  Effect: Allow
+                  Resource: !Sub arn:${AWS::Partition}:iam::*:role/${MemberRoleName}
+                  Action: sts:AssumeRole
+                - !Ref AWS::NoValue
+
+  MemberRoles:
+    Type: AWS::CloudFormation::StackSet
+    Condition: CreatesMemberRoles
+    Properties:
+      StackSetName: !Sub ${AWS::StackName}-member-roles
+      Description: C1 member-account role, assumed from the C1 role in the management account.
+      PermissionModel: SERVICE_MANAGED
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities: [CAPABILITY_NAMED_IAM]
+      OperationPreferences:
+        MaxConcurrentPercentage: 100
+      Parameters:
+        - ParameterKey: MemberRoleName
+          ParameterValue: !Ref MemberRoleName
+        - ParameterKey: ManagementRoleArn
+          ParameterValue: !GetAtt ConductorOneRole.Arn
+        - ParameterKey: EnableProvisioning
+          ParameterValue: !Ref EnableProvisioning
+      StackInstancesGroup:
+        - Regions: [!Ref AWS::Region]
+          DeploymentTargets:
+            OrganizationalUnitIds: !Split [",", !Ref MemberAccountTargets]
+      TemplateBody: |
+        AWSTemplateFormatVersion: "2010-09-09"
+        Description: C1 member-account role, assumed from the C1 role in the management account.
+        Parameters:
+          MemberRoleName: { Type: String }
+          ManagementRoleArn: { Type: String }
+          EnableProvisioning: { Type: String, AllowedValues: ["true", "false"] }
+        Conditions:
+          Provisioning: !Equals [!Ref EnableProvisioning, "true"]
+        Resources:
+          MemberRole:
+            Type: AWS::IAM::Role
+            Properties:
+              RoleName: !Ref MemberRoleName
+              Description: Assumed by the C1 role in the management account to sync this account's IAM.
+              AssumeRolePolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Effect: Allow
+                    Principal: { AWS: !Ref ManagementRoleArn }
+                    Action: sts:AssumeRole
+              Policies:
+                - PolicyName: ConductorOneMemberPermissions
+                  PolicyDocument:
+                    Version: "2012-10-17"
+                    Statement:
+                      - Sid: IAMRead
+                        Effect: Allow
+                        Resource: "*"
+                        Action:
+                          - iam:GetAccessKeyLastUsed
+                          - iam:GetGroup
+                          - iam:GetGroupPolicy
+                          - iam:GetLoginProfile
+                          - iam:GetPolicy
+                          - iam:GetPolicyVersion
+                          - iam:GetRole
+                          - iam:GetRolePolicy
+                          - iam:GetUser
+                          - iam:GetUserPolicy
+                          - iam:ListAccessKeys
+                          - iam:ListAccountAliases
+                          - iam:ListAttachedGroupPolicies
+                          - iam:ListAttachedRolePolicies
+                          - iam:ListAttachedUserPolicies
+                          - iam:ListGroupPolicies
+                          - iam:ListGroups
+                          - iam:ListGroupsForUser
+                          - iam:ListMFADevices
+                          - iam:ListPolicies
+                          - iam:ListRolePolicies
+                          - iam:ListRoleTags
+                          - iam:ListRoles
+                          - iam:ListServiceSpecificCredentials
+                          - iam:ListSigningCertificates
+                          - iam:ListSSHPublicKeys
+                          - iam:ListUserPolicies
+                          - iam:ListUserTags
+                          - iam:ListUsers
+                      - !If
+                        - Provisioning
+                        - Sid: IAMProvisioning
+                          Effect: Allow
+                          Resource: "*"
+                          Action:
+                            - iam:AddUserToGroup
+                            - iam:RemoveUserFromGroup
+                            - iam:CreateUser
+                            - iam:TagUser
+                            - iam:DeleteLoginProfile
+                            - iam:DeleteAccessKey
+                            - iam:DeleteSigningCertificate
+                            - iam:DeleteSSHPublicKey
+                            - iam:DeleteServiceSpecificCredential
+                            - iam:DeactivateMFADevice
+                            - iam:DeleteUser
+                            - iam:AttachUserPolicy
+                            - iam:AttachRolePolicy
+                            - iam:AttachGroupPolicy
+                            - iam:DetachUserPolicy
+                            - iam:DetachRolePolicy
+                            - iam:DetachGroupPolicy
+                            - iam:DeleteUserPolicy
+                            - iam:DeleteRolePolicy
+                            - iam:DeleteGroupPolicy
+                        - !Ref AWS::NoValue
+
+Outputs:
+  RoleArn:
+    Description: Paste into the Role ARN field of the C1 AWS connector.
+    Value: !GetAtt ConductorOneRole.Arn
+  MemberRoleName:
+    Condition: UsesMemberRoles
+    Description: Set the connector's "IAM assume role name" to this value.
+    Value: !Ref MemberRoleName
