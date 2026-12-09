@@ -6,10 +6,10 @@ description: A comprehensive reference for all c1i commands, subcommands, and fl
 sidebarTitle: "c1i commands"
 ---
 
-{/* Editor Refresh: 2026-11-20 */}
+{/* Editor Refresh: 2026-12-09 */}
 
 <Tip>
-This reference covers c1i v0.12.0. The CLI is authoritative: run `c1i <command> --help` (or `-h`) for the exact flags, and `c1i docs map` (or `c1i docs map --json`) to print every command path this build accepts, with the family, command, and leaf counts, for a quick comparison. Each command family below expands to its command table, flags, and notes. A link to a specific command opens its family; a link to a family heading (including the table of contents) jumps there with the family still folded.
+This reference covers c1i v0.13.0. The CLI is authoritative: run `c1i <command> --help` (or `-h`) for the exact flags, and `c1i docs map` (or `c1i docs map --json`) to print every command path this build accepts, with the family, command, and leaf counts, for a quick comparison. Each command family below expands to its command table, flags, and notes. A link to a specific command opens its family; a link to a family heading (including the table of contents) jumps there with the family still folded.
 </Tip>
 
 New to c1i? [Install it](/product/cli/c1i) and point it at your tenant before using this reference.
@@ -41,6 +41,7 @@ List and search commands output NDJSON, one JSON object per line. Other commands
 | [`access-profiles`](#access-profiles) | Manage access profiles (request catalogs): which entitlements are requestable, and by whom. |
 | [`access-reviews`](#access-reviews) | Manage access-review campaigns and templates, their scope, and the reports they generate. |
 | [`findings`](#findings) | Manage security findings, the rules that route and transform them, and the tasks that remediate them. |
+| [`decoys`](#decoys) (alias `decoy`) | Manage decoy credentials (honeytokens): list, search, get, create, update, rotate, and delete. |
 | [`role-mining`](#role-mining) | Manage role mining analyses, suggestions, and the access profiles generated from them. |
 | [`automations`](#automations) | Create, inspect, update, run, and delete automations, and inspect or terminate their executions. |
 | [`functions`](#functions) | Inspect, create, update, invoke, and delete C1 functions, and read their commits, invocations, and callers. |
@@ -78,7 +79,7 @@ Find the command to start with for a common c1i task.
 | Promote a connector-discovered app | [`apps managed-state`](#apps-managed-state) after finding the resource type with [`apps resource-types list`](#apps-resource-types). |
 | Investigate a connector that isn't syncing | [`connectors sync-status`](#connectors-sync-status), then [`connectors sync-history`](#connectors-sync-history) and [`connectors sync-errors`](#connectors-sync-errors). `c1i docs guide diagnose-connector-sync` checks the same ground in order. |
 | Register cross-app access for a third-party system | Create the resource server with [`xaa resource-servers create`](#xaa-resource-servers-create), declare its scopes with [`xaa scopes create`](#xaa-scopes-create), then bundle them with [`xaa access-profiles create`](#xaa-access-profiles-create). `c1i docs guide configure-cross-app-access` walks through it. |
-| Explore C1 docs and API schemas without credentials | [`docs`](#docs): `docs search`, `docs endpoints`, `docs endpoint`, and `docs page`. |
+| Explore C1 docs and API schemas without credentials | [`docs`](#docs): `docs search`, `docs endpoints`, `docs endpoint`, `docs schema`, and `docs page`. |
 | Find the exact commands a build accepts | `c1i docs map` for the tree and counts; `c1i docs map --json` for full paths and aliases. |
 
 ## Global flags
@@ -88,10 +89,10 @@ Every command accepts these flags.
 | Flag | Description |
 | :--- | :--- |
 | `--url string` | C1 tenant URL; https required. Precedence: `--url`, `C1I_URL`, then `~/.c1i.yaml`. |
-| `--fields string` | Comma-separated JSON fields to keep in read output (dot-paths). Prefer it over `jq` for simple projection. On a mutation command it's a usage error (exit 2), because mutation output is never projected; it is also a usage error on the raw reads `mcp gateway call`, `findings settings show`, `findings settings edge show`, and `settings ai-governance tenant-defaults`. |
+| `--fields string` | Comma-separated JSON fields to keep in read output (dot-paths). Prefer it over `jq` for simple projection. On a mutation command it's a usage error (exit 2), because mutation output is never projected; it is also a usage error on the raw reads `auth token`, `mcp gateway call`, `findings settings show`, `findings settings edge show`, and `settings ai-governance tenant-defaults`. Commands that print Markdown, YAML, or text (`docs page`, `docs readme`, `docs changelog`, `docs agents`, `docs map`, `docs guide`, `docs openapi`) ignore it. |
 | `--max-retries int` | Retries for transient API failures (429/5xx); 0 disables (default 4). |
 | `--error-format string` | Stderr format: `text` or `json` (default `text`). With `json`, every stderr line is one JSON object (NDJSON). See [Errors and exit codes](#errors-and-exit-codes). |
-| `--dry-run` | Preview C1 REST mutations (method, URL, body) without sending them. See [Dry run](#dry-run). `mcp gateway call`, `auth login`, and `auth logout` reject it (exit 2). |
+| `--dry-run` | Preview C1 REST mutations (method, URL, body) without sending them. See [Dry run](#dry-run). `mcp gateway call`, `auth login`, `auth logout`, and `auth rotate` reject it (exit 2). |
 | `--debug` | Trace HTTP requests (method, URL, status, timing) to stderr. |
 | `-h`, `--help` | Help for any command. |
 
@@ -107,7 +108,7 @@ Each of those commands takes three flags that control how much data flows:
 
 | Flag | Effect |
 | :--- | :--- |
-| `--page-size N` | Rows to request per API page (max 100). The server may return more than asked, so use `--limit` for an exact count. Default is 50. `policies search` defaults to 25. The history commands (`mcp tools history`, `mcp resources history`, `mcp bindings history`) accept up to 200, `connectors debuggable` up to 50, and `mcp prompts history` caps at 100. A value above the maximum is clamped, not an error, and `--page-size 0` asks for the server's default. |
+| `--page-size N` | Rows to request per API page (max 100). The server may return more than asked, so use `--limit` for an exact count. Default is 50. `apps search` and `policies search` default to 25. The history commands (`mcp tools history`, `mcp resources history`, `mcp bindings history`) accept up to 200, `connectors debuggable` up to 50, and `mcp prompts history` caps at 100. A value above the maximum is clamped, not an error, and `--page-size 0` asks for the server's default. |
 | `--page-token TOKEN` | Resume from a specific cursor. When set, c1i fetches a single page and exits — auto-pagination is disabled. |
 | `--limit N` | Cap the *total* number of results emitted across all pages (0 = unlimited). Auto-pagination stops fetching new pages once the cap is reached, and c1i tightens the per-call request size when `--limit` is smaller than `--page-size` so it doesn't over-fetch. |
 
@@ -131,7 +132,7 @@ A few list commands send one request instead of paginating, and warn on stderr w
 
 ## Dry run
 
-`--dry-run` (or `C1I_DRY_RUN=1`) previews a C1 REST mutation and sends nothing. The preview is one JSON object on stdout with two keys, `dryRun` and `requests`. `requests` lists each request in send order, with its `method`, full `url`, and the `body` as sent (omitted when the request has no body). A notice on stderr, `dry run: nothing was sent`, accompanies every preview.
+`--dry-run` (or `C1I_DRY_RUN=1`) previews a C1 REST mutation and sends nothing. The preview is one JSON object on stdout with two keys, `dryRun` and `requests`. `requests` lists each request in send order, with its `method`, full `url`, and the `body` as sent (omitted when the request has no body). A notice on stderr, `dry run: nothing was sent`, accompanies every REST preview; `upgrade --dry-run` says `dry run: nothing was installed`.
 
 ```json
 {
@@ -163,14 +164,14 @@ On failure, c1i writes an error to stderr and exits with a code you can branch o
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Success. |
-| `1` | Unclassified error, or a failed write to stdout (such as a full disk). On a mutation, the change was already applied, so verify before you retry. |
-| `2` | Usage error: bad flags or arguments, a blank flag or ID, an empty, `.`, or `..` ID, a malformed `--update-mask` or `--body-file` key, a `--fields` that names no path, matches nothing in the result, or arrives on a command whose output is never projected, a refused redirect, a non-approval `tasks skip-step`, or an API `4xx` other than `401`, `403`, `404`, `408`, `429`, and `499`. |
+| `1` | Unclassified error, a failed write to stdout (such as a full disk), or a `tasks approve` refused because the step requires step-up (open the printed task URL, then retry with `--step-up-transaction-id`). On a mutation, read `applied` before retrying: `true` or `"unknown"` means verify first; `false` means nothing reached the server. |
+| `2` | Usage error: bad flags or arguments, a blank flag or ID, an empty, `.`, or `..` ID, a malformed `--update-mask` or `--body-file` key, a `--fields` that names no path, matches nothing in the result, or arrives on a command whose output is never projected, a refused redirect (but `upgrade` and the `docs` commands exit `8`), a non-approval `tasks skip-step`, an `mcp gateway call` rejected with JSON-RPC invalid params (`-32602`, including an unknown tool or bad arguments), or an API `4xx` other than `401`, `403`, `404`, `408`, `429`, and `499`. |
 | `3` | Not authenticated, or the API returned `401` or `403`. A `400`, `401`, or `403` from the token endpoint also exits `3`. |
 | `4` | The API returned `404`, or a referenced id was not found by a pre-send check. |
 | `5` | The API returned `429`. Back off and retry. |
 | `6` | C1 failed: a `5xx`, a redirect chain that never settled, a `200` response whose body isn't JSON (including an unusable token response), a `get` answered `200` without the object it reads, a list page in a shape the command doesn't recognize, or a list command whose pagination cursor stopped advancing. |
 | `7` | `mcp gateway call` completed, but the tool reported an error. |
-| `8` | A system beyond C1 failed: an unreachable upstream connector or gateway, an unreachable external MCP server, a protocol-level gateway error, or any failure of the documentation site for `docs search` and `docs page`, whatever the HTTP status. |
+| `8` | A system beyond C1 failed: an unreachable upstream connector or gateway, an unreachable external MCP server, a protocol-level gateway error other than invalid params (`-32601`, `-32700`, `-32600`), or any failure of the documentation site for `docs search` and `docs page`, whatever the HTTP status. |
 
 A token-endpoint failure follows the same classification as other responses: `400`/`401`/`403` exits `3`, `404` exits `4`, `408` exits `1`, `429` exits `5`, and a `5xx` or unusable `200` exits `6`. An unreachable token endpoint is a transport failure (exit `1`), not bad credentials.
 
@@ -183,14 +184,15 @@ An error from a command that writes also carries `"applied"`: `false` when nothi
 ## Docs
 Explore C1 API documentation and schemas. These commands don't require authentication.
 
-<Accordion title="Docs commands (10)">
+<Accordion title="Docs commands (11)">
 
 | Command | Description |
 | :--- | :--- |
 | `c1i docs search <query>` | Search C1 documentation by keyword. |
 | `c1i docs page <path>` | Fetch a full documentation page by path. A leading slash or a full documentation URL is also accepted. |
 | `c1i docs endpoints [--filter <pattern>]` | List all available API endpoints, optionally only those matching a pattern. |
-| `c1i docs endpoint <path>` | Show the full request and response schema for a specific API endpoint. |
+| `c1i docs endpoint <path>` | Show the full request and response schema for a specific API endpoint; add `--method` to scope it to one HTTP method. |
+| `c1i docs schema <component-name>` | Show one named `components/schemas` object, with local `$refs` expanded. |
 | `c1i docs openapi` | Dump the raw OpenAPI spec in YAML format. |
 | [`c1i docs map`](#docs-map) | Print the live command tree this binary accepts: families, commands, descriptions, and counts. |
 | [`c1i docs guide`](#docs-guide) | Print an embedded, task-oriented runbook for a common workflow. |
@@ -198,13 +200,13 @@ Explore C1 API documentation and schemas. These commands don't require authentic
 | [`c1i docs readme`](#docs-readme-and-docs-changelog) | Print the README embedded in the c1i binary: the full reference. |
 | [`c1i docs changelog`](#docs-readme-and-docs-changelog) | Print the CHANGELOG embedded in the c1i binary, including migration notes under "Upgrading from" headings. |
 
-`docs endpoints`, `docs endpoint`, and `docs openapi` read the public spec at `https://www.c1.ai/api/openapi.yaml`, which includes the MCP, service principal, and access review operations. c1i caches the spec for 24 hours at `~/.c1i/cache/api-openapi.yaml`. If a fetch fails, c1i serves the stale cache and prints a one-line warning on stderr. Each refresh deletes other files in `~/.c1i/cache/`, so keep your own files elsewhere.
+`docs endpoints`, `docs endpoint`, `docs schema`, and `docs openapi` read the public spec at `https://www.c1.ai/api/openapi.yaml`, which includes the MCP, service principal, and access review operations. c1i caches the spec for 24 hours at `~/.c1i/cache/api-openapi.yaml`. If a fetch fails, c1i serves the stale cache and prints a one-line warning on stderr. Each refresh deletes other files in `~/.c1i/cache/`, so keep your own files elsewhere.
 
-`docs endpoint` projects the returned schema with `--fields` like any other read. A path the spec doesn't have exits with code 2. `docs endpoints --filter` with no match is a real no-match in the spec: it prints no rows and a notice on stderr, and exits `0`.
+`docs endpoint` projects the returned schema with `--fields` like any other read. `--method get|post|put|patch|delete` scopes it to one method; an unknown value exits `2`, as does a supported method the path does not define. `docs schema <name>` prints one named schema (`AutomationStep`, `components/schemas/AutomationStep`, or a `#/components/schemas/` pointer) when a request or response points at a named component. A path the spec doesn't have exits with code 2. `docs endpoints --filter` with no match is a real no-match in the spec: it prints no rows and a notice on stderr, and exits `0`.
 
 `docs search` returns up to 10 semantic nearest matches with no relevance threshold, so a nonsense query still returns plausible-looking hits. A hit is not proof a concept exists, and an unexpected hit is not proof the thing you searched for is absent — read the snippet or fetch the page with `docs page`. To test whether an endpoint exists, use `docs endpoints --filter`, which can genuinely return nothing.
 
-`docs search` and `docs page` exit with code 8 when the documentation site fails, whatever the cause: an unreachable site, a non-200 response, an unparseable body, or a redirect loop. With no cached spec to fall back on, a redirect loop on `docs openapi`, `docs endpoints`, or `docs endpoint` also exits 8.
+`docs search` and `docs page` exit with code 8 when the documentation site fails, whatever the cause: an unreachable site, a non-200 response, an unparseable body, or a redirect loop. With no cached spec to fall back on, a redirect loop on `docs openapi`, `docs endpoints`, `docs endpoint`, or `docs schema` also exits 8.
 
 ### `docs map`
 
@@ -256,10 +258,27 @@ The output opens with a YAML front-matter block (name, description, version, and
 c1i docs agents -o .claude/skills/c1i/SKILL.md
 
 # Write as a Cursor project rule
-c1i docs agents -o .cursor/rules/c1i.md
+c1i docs agents -o .cursor/rules/c1i.mdc
 ```
 
 For step-by-step setup instructions for Claude Code, Cursor, and other agents, see [Use c1i with AI agents](/product/cli/c1i-agent-skills).
+
+### `docs schema`
+
+Show one `components/schemas` object from the public C1 OpenAPI spec. Use it when an endpoint's request or response points at a named schema whose fields you need, such as `AutomationStep`.
+
+**Usage:**
+
+```bash
+c1i docs schema <component-name>
+```
+
+The name may be the bare component name, a `components/schemas/…` path, or a `#/components/schemas/…` pointer. c1i prefers a unique dot-suffix, then a unique `x-speakeasy-name-override`, and expands local `$refs` where the resolver reaches them; repeated refs may remain pointers because of the cycle/depth guard. `--fields` works like other reads.
+
+```bash
+c1i docs schema AutomationStep
+c1i docs schema AutomationStep --fields properties
+```
 
 ### `docs readme` and `docs changelog`
 
@@ -278,15 +297,16 @@ Relative links in the printed text don't resolve. A notice on stderr gives the v
 ## Auth
 Log in, check which identity and credential c1i is using, and mint access tokens.
 
-c1i reads credentials from `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET`, then the OS keyring, then a `0600` file, and caches each access token it mints until it's close to expiry; see [Credential storage](/product/cli/c1i#credential-storage). `auth token` and `mcp gateway` always mint a fresh token. A cached token the server rejects (clock skew, or a revocation) is dropped and re-minted automatically, once.
+c1i reads credentials from `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET`, otherwise from the backend recorded for the stored credential (falling back to the OS keyring and then a `0600` file when nothing is recorded), and caches each access token it mints until it's close to expiry; see [Credential storage](/product/cli/c1i#credential-storage). `auth token`, `auth status`, and `mcp gateway` always mint a fresh token. A cached token the server rejects (clock skew, or a revocation) is dropped and re-minted automatically, once.
 
-<Accordion title="Auth commands (5)">
+<Accordion title="Auth commands (6)">
 
 | Command | Description |
 | :--- | :--- |
 | [`c1i auth login`](#auth-login) | Authenticate via browser or API credentials. |
-| `c1i auth logout` | Remove stored c1i credentials for the current URL from both the OS keyring and the file fallback. Environment variables (`C1I_CLIENT_ID`, `C1I_CLIENT_SECRET`) are not affected. Rejects `--dry-run` and `C1I_DRY_RUN` (exit `2`): a delete cannot be previewed. |
-| `c1i auth status` | Check whether valid C1 credentials are stored and working. Reports which source (environment, keyring, or file) served the active credentials. |
+| `c1i auth logout` | Remove stored c1i credentials for the current URL from both the OS keyring and the file fallback, and revoke the personal client c1i created and recorded. Environment variables (`C1I_CLIENT_ID`, `C1I_CLIENT_SECRET`) are not affected. Rejects `--dry-run` and `C1I_DRY_RUN` (exit `2`): a delete cannot be previewed. It exits `1` when nothing is stored and the OS keyring is unavailable, `3`/`4`/`5`/`6` when a revoke fails (`5` when rate limited; the credential is kept; `4` means the recorded client was not found), and `1` on a transport failure; it refuses while an unreachable keyring copy cannot be cleared. |
+| [`c1i auth rotate`](#auth-rotate) | Replace the stored browser-login credential and revoke the previous personal client c1i created and recorded. Rejects `--dry-run` (exit `2`). |
+| `c1i auth status` | Check whether valid C1 credentials are stored and working. Reports the source, and the credential class and expiry when metadata is recorded; it mints a fresh bearer, so each check can add one `client_credentials` audit event. |
 | [`c1i auth whoami`](#auth-whoami) | Show the authenticated principal's identity, roles, permissions, and feature flags. |
 | [`c1i auth token`](#auth-token) | Print a short-lived OAuth2 bearer token for driving raw API calls yourself. |
 
@@ -300,10 +320,34 @@ Opens a browser for OAuth device flow authorization, or accepts credentials dire
 | `--client-secret string` | C1 API client secret (skips browser login). |
 | `--choose-roles` | Choose the browser-login credential's roles from a menu after approval (needs a terminal). `--choose-roles=false` skips the role question. |
 | `--scoped-role stringArray` | Restrict the browser-login credential to a role, by name (such as `basic-user`) or ID (repeatable). |
+| `--expires string` | Lifetime of the browser-login credential (`720h`, `30d`, or `none`); default 30 days. |
+| `--no-expiry` | Create the browser-login credential without an expiry (not recommended). |
+| `--keep-previous` | Keep the previous personal client c1i created instead of revoking it after login. |
+
+Browser-login credentials expire after 30 days by default; pass `--expires` for a different lifetime or `--no-expiry` for an offline install. `--expires` and `--no-expiry` apply only to browser login and are mutually exclusive with each other and with `--client-id`/`--client-secret`; `--keep-previous` is browser-login only. After storing a browser credential, c1i prints its expiry or says that it does not expire. A browser login revokes the previous personal client c1i created and recorded once the new credential is stored; `--keep-previous` keeps it. A failed revoke warns with the old client id and the login still succeeds. A credential supplied with `--client-id` for a client c1i did not create is never revoked; re-supplying the same client c1i created keeps its recorded ownership, so logout and rotate can still revoke it.
 
 The device-code user code and verification URL that `auth login` prints come from the server and are printed with control characters escaped (`\x1b`, `\u202e`), so a hostile or misconfigured token endpoint can't rewrite your terminal. `\n` and `\t` are kept.
 
 A browser login creates a credential with all of your roles; see [Limit the credential to specific roles](/product/cli/c1i#limit-the-credential-to-specific-roles). `--scoped-role` takes a role name or a role ID from [`c1i roles list`](#roles). A name that matches no role you can scope to exits with code 2 before c1i creates your credential. An unknown role ID exits with code 4. `--choose-roles` and `--scoped-role` can't be combined, and neither works with `--client-id` and `--client-secret`. `auth login` rejects `--dry-run` (exit 2), because it can't preview creating a credential.
+
+### `auth rotate`
+
+Create a new browser-login credential, store it, and revoke the previous personal client c1i created and recorded. This is the recovery path for a credential that may have leaked and the normal way to extend one that is about to expire.
+
+**Usage:**
+
+```bash
+c1i auth rotate [flags]
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--choose-roles` | Choose the new credential's roles from a menu after approval (needs a terminal). |
+| `--scoped-role stringArray` | Restrict the new credential to a role, by name or ID (repeatable). |
+| `--expires string` | Lifetime of the new credential (`720h`, `30d`, or `none`); default 30 days. |
+| `--no-expiry` | Create the new credential without an expiry (not recommended). |
+
+The previous credential stays active until the new one is stored; a failed revoke leaves it active and exits non-zero. Rotate needs a browser, prints the new credential's expiry (or that it does not expire) after storing it, and on a terminal asks the role question unless `--choose-roles`/`--scoped-role` is supplied; a non-interactive run uses all roles. Rotate can only revoke a client c1i 0.13.0 or later created and recorded; a 0.12.0-or-earlier credential is left active with a warning. `auth rotate` rejects `--dry-run` (exit `2`), because a rotation cannot be previewed. On a host whose OS keyring is already unavailable, rotate stores the new credential in the file fallback and revokes the recorded previous client by id; if a keyring copy cannot be cleared, logout refuses and keeps the metadata.
 
 ### `auth whoami`
 
@@ -329,6 +373,8 @@ c1i mints a new token from your stored credentials on each invocation and doesn'
 | :--- | :--- |
 | `--json` | Print a JSON object with `access_token`, `token_type`, and `expires_at` (RFC3339) instead of just the access token. |
 
+`--fields` is rejected (exit `2`) because the default output is a raw token, not a JSON object; setting `C1I_FIELDS` alone does not affect this command.
+
 By default only the access token is printed (newline-terminated), so it composes directly into another command:
 
 ```bash
@@ -336,7 +382,84 @@ curl -H "Authorization: Bearer $(c1i auth token)" \
   https://your-tenant.conductor.one/api/v1/apps
 ```
 
-The token is audience-scoped to the C1 API host.
+
+
+</Accordion>
+
+## Decoys
+Manage decoy credentials (honeytokens): credentials planted to be stolen, so their use is a signal. A decoy is exactly one of four kinds, chosen by its create selector: a user client-credential, a session access-token, a connector-shaped credential, or a workload-federation trust.
+
+<Accordion title="Decoy commands (7)">
+
+| Command | Description |
+| :--- | :--- |
+| `c1i decoys list` | List decoys as NDJSON. [Paginates](#pagination-and-limits). |
+| `c1i decoys search` | Search decoys by text, kind, status, or use. [Paginates](#pagination-and-limits). |
+| `c1i decoys get <decoy-id>` | Get one decoy. Never prints secret material. |
+| `c1i decoys create` | Mint a decoy credential. The vended secret is shown once. |
+| `c1i decoys update <decoy-id>` | Change the display name, description, annotations, or admin-disabled state. |
+| `c1i decoys rotate <decoy-id>` | Vend fresh secret material for a rotatable decoy. |
+| `c1i decoys delete <decoy-id>` | Soft-delete a decoy. |
+
+`create` and `rotate` are the only commands that print vended secret material, under `.material` exactly once; it cannot be read again. For a user-client-credential or connector-client decoy the material is `.material.clientCredential` (`clientId`, `clientSecret`); for an access-token decoy it is `.material.accessToken.accessToken`; a workload-federation decoy returns `.material.workloadFederation.workloadFederationTrustId` and has no rotatable secret. Capture the value immediately, or run `decoys rotate` for a fresh one.
+
+A delete is soft and the projection has no `deletedAt`: `list` and `search` omit the decoy, a repeat delete exits `0`, but `get` still returns it (`disabled` keeps its pre-delete value) and `update`/`rotate` still work. Every delete reads the decoy first, including `--dry-run`, so it needs decoy read access. A workload-federation decoy cannot be deleted; c1i refuses it before sending (exit `2`) because the API would answer `404`.
+
+### `decoys create`
+
+```bash
+c1i decoys create --user-client-credential-user-id <user-id> --display-name <name>
+c1i decoys create --access-token-subject-user-id <user-id> --access-token-expires 24h --display-name <name>
+c1i decoys create --connector-client --display-name <name>
+c1i decoys create --workload-fed-provider-id <provider-id> \
+  --workload-fed-condition '<CEL>' \
+  --workload-fed-service-principal-user-id <service-user-id> \
+  --display-name <name>
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--user-client-credential-user-id string` | Plant a client-credential decoy under an existing HUMAN or SERVICE user. |
+| `--access-token-subject-user-id string` | Plant an access-token decoy under an existing user. |
+| `--access-token-expires string` | Lifetime of the access-token decoy, as a Go or protobuf duration; requires the subject user. |
+| `--connector-client` | Plant a connector-shaped credential decoy; the server allocates its placement. |
+| `--workload-fed-provider-id string` | Bind a workload-federation decoy Trust under an existing provider. |
+| `--workload-fed-condition string` | CEL condition evaluated against the presented JWT's claims; required with the provider. |
+| `--workload-fed-service-principal-user-id string` | Existing SERVICE user the Trust acts as; required with the provider. |
+| `--display-name string` | Display name (required in flag form; a `--body-file` supplies it instead). |
+| `--description string` | Description. |
+| `--annotation stringArray` | Annotation `key=value` (repeatable). |
+| `--body-file string` | Complete `DecoyServiceCreateRequest` JSON object, sent verbatim; mutually exclusive with every flag above. |
+
+Exactly one selector is required. c1i refuses missing or multiple selectors, a missing display name in flag form, a malformed annotation, and the dependent workload-federation/access-token combinations with exit `2` before sending. A referenced user is looked up first: an unknown id exits `4` (and the credential needs user read, `--dry-run` included). A `--body-file` body is sent verbatim and its ids are not pre-read.
+
+### `decoys list`, `decoys search`, and `decoys get`
+
+`list` returns every decoy as NDJSON and paginates; `search` posts to `/api/v1/decoys/search` and returns the same row shape. `search` filters:
+
+| Flag | Description |
+| :--- | :--- |
+| `--query string` | Free-text match against display name and description. |
+| `--kind stringArray` | `user-client-credential`, `connector-client`, `workload-federation`, `access-token`, or a `DECOY_KIND_*` value (repeatable; OR within). |
+| `--status stringArray` | `active`, `disabled`, or the full `DECOY_STATUS_FILTER_ACTIVE`/`DECOY_STATUS_FILTER_DISABLED` name (repeatable; OR within). |
+| `--has-been-used` | Only decoys that have fired at least once. There is no "never used" filter. |
+
+`get` unwraps the decoy and never prints secret material.
+
+### `decoys update`
+
+Only the flags you pass are changed and named in the update mask; with no field flag it exits `2`. `--annotation key=value` follows the server's per-key PATCH semantics: a passed key overwrites, an omitted key stays, and `key=` deletes it. Without `--display-name`, update reads the decoy first to resend its stored display name, so the read needs decoy read access, `--dry-run` included.
+
+| Flag | Description |
+| :--- | :--- |
+| `--display-name string` | New display name; cannot be blank. |
+| `--description string` | New description; `""` clears it. |
+| `--annotation stringArray` | Annotation `key=value` (repeatable); `key=` deletes that key. |
+| `--disabled` | Admin-disable the decoy; `--disabled=false` re-enables it. |
+
+### `decoys rotate` and `decoys delete`
+
+`rotate` issues fresh secret material without changing the decoy's id, kind, display name, description, or annotations; a workload-federation decoy cannot be rotated. `delete` soft-deletes the decoy and disables its paired credential; c1i prints `{}`. See the family notes above for the projection caveats.
 
 </Accordion>
 
@@ -1632,8 +1755,11 @@ c1i tasks approve <task-id> [flags]
 | :--- | :--- |
 | `--comment string` | Comment to include with the approval. |
 | `--policy-step-id string` | Policy step to approve (defaults to the task's current step). |
+| `--step-up-transaction-id string` | Step-up transaction ID from the task page; with `--policy-step-id`, retries through approve-with-step-up after completing the step-up. |
 
 If you omit `--policy-step-id`, c1i fetches and uses the task's currently executing step. If the task has no current step, the command exits with code 2 and tells you to re-read the task with `c1i tasks get`; `--policy-step-id` can't supply a step the task doesn't have.
+
+A policy step that requires step-up exits `1`, not `2`, and prints the task URL. Complete the step-up there, then retry with `--policy-step-id` and the `--step-up-transaction-id` from the page URL.
 
 ### `tasks deny`
 
@@ -2481,7 +2607,7 @@ c1i policies validate-cel [--] <condition>
 **Example:**
 
 ```bash
-c1i policies validate-cel 'subject.role == "admin"'
+c1i policies validate-cel 'subject.email == "user@example.com"'
 ```
 
 Quote the condition as a single argument, or pass several unquoted words; they are joined with spaces either way. Put `--` before a condition that starts with `-` (such as `-1 + 1`), or the flag parser reads it as a flag.
@@ -2578,13 +2704,14 @@ c1i access-profiles create --display-name <name> [flags]
 | `--display-name string` | Display name for the new access profile. (Required.) |
 | `--description string` | Description for the new access profile. |
 | `--published` | Create the access profile already published. |
-| `--visible-to-everyone` | Let every user see the access profile regardless of its access entitlements; while set, the API refuses to add new ones (`catalog is visible to everyone, cannot add access entitlements`). |
-| `--request-bundle` | Allow requesting every entitlement in the profile at once. Requires the bundles feature on the tenant. |
+| `--visible-to-everyone` | Let every user see the access profile regardless of its access entitlements; while set, visibility additions are refused (`catalog is visible to everyone, cannot add access entitlements`), but requestable additions may still be accepted — verify with `requestable-entitlements list`. |
+| `--request-bundle` | Allow requesting every entitlement in the profile at once. Requires the bundles feature and a hybrid profile. |
+| `--type string` | Access profile type: `catalog`, `birthright` (alias `role`), `hybrid`, or `unspecified` (create-only), or a full `REQUEST_CATALOG_TYPE_*` value; `PROFILE` is refused. Omit for the server default (hybrid). The tenant must have access profile types enabled. Birthright profiles reject a true `--published` or `--request-bundle`; a true `--request-bundle` requires a hybrid profile. |
 | `--enrollment-behavior string` | Enrollment request-policy behavior: `bypass`, `enforce`, `unspecified`, or a full `REQUEST_CATALOG_ENROLLMENT_BEHAVIOR_*` enum value. |
 | `--unenrollment-behavior string` | Unenrollment behavior: `leave-access-as-is`, `revoke-all`, `revoke-unjustified`, `unspecified`, or a full `REQUEST_CATALOG_UNENROLLMENT_BEHAVIOR_*` enum value. |
 | `--unenrollment-entitlement-behavior string` | Unenrollment entitlement revoke-policy behavior: `bypass`, `enforce`, `unspecified`, or a full `REQUEST_CATALOG_UNENROLLMENT_ENTITLEMENT_BEHAVIOR_*` enum value. |
 
-Only `--display-name` is required; every other field is omitted from the request unless you pass it, so the server's own defaults apply. c1i prints the created profile unwrapped like `get`, so read the ID from `.id` and the member count from `.memberCount`.
+Only `--display-name` is required; every other field is omitted from the request unless you pass it, so the server's own defaults apply. `--type birthright` maps to the Role profile type and rejects a true `--published` or `--request-bundle` client-side; changing a published profile to birthright requires unpublishing it first. c1i prints the created profile unwrapped like `get`, so read the ID from `.id` and the member count from `.memberCount`.
 
 **Example:**
 
@@ -2606,7 +2733,8 @@ c1i access-profiles update <access-profile-id> [flags]
 | `--description string` | New description; pass an empty value to clear it. |
 | `--published` | Publish or unpublish the access profile. |
 | `--visible-to-everyone` | Set whether every user can see the access profile. |
-| `--request-bundle` | Set whether all profile entitlements can be requested together. |
+| `--request-bundle` | Set whether all profile entitlements can be requested together. True requires a hybrid profile. |
+| `--type string` | Change the access profile type: `catalog`, `birthright`, or `hybrid` (or a full `REQUEST_CATALOG_TYPE_*` value; `unspecified` is create-only and `PROFILE` is refused). Omit to leave unchanged. Unpublish a published profile first, and set `--request-bundle=false` in a separate update before changing to birthright. |
 | `--enrollment-behavior string` | Enrollment request-policy behavior (same values as `create`). |
 | `--unenrollment-behavior string` | Unenrollment behavior (same values as `create`). |
 | `--unenrollment-entitlement-behavior string` | Unenrollment entitlement revoke-policy behavior (same values as `create`). |
@@ -2708,7 +2836,7 @@ c1i access-profiles bundle-automation create <access-profile-id> \
 | :--- | :--- |
 | `--body-file string` | Bundle automation JSON object (file, or `-` for stdin). (Required.) |
 
-The supported fields are `createTasks`, `disableCircuitBreaker`, and `enabled` (all booleans), and `entitlements` (an object with `entitlementRefs`, an array of `{"appId":"...","id":"..."}` objects).
+The supported fields are `createTasks`, `disableCircuitBreaker`, and `enabled` (all booleans), and exactly one of `entitlements` (an object with `entitlementRefs`, an array of `{"appId":"...","id":"..."}` objects) or `cel` (an object with an `expression` string). A bare-string `cel`, an empty expression, or both conditions together exits `2`; the tenant must have the bundle-automation CEL feature enabled.
 
 ### `access-profiles bundle-automation set`
 
@@ -3170,20 +3298,20 @@ Manage security findings and the public API surfaces that govern them: routing r
 | `c1i findings bulk-create-tasks --body-file <file>` | Create remediation tasks in bulk from a JSON object. |
 | `c1i findings routing-rules list [--limit <n>]` | List finding routing rules. Returns a single, fixed-size page; there's no `--page-size` or `--page-token`. |
 | `c1i findings routing-rules get <rule-id>` | Get a finding routing rule by ID. |
-| `c1i findings routing-rules create --body-file <file>` | Create a finding routing rule from a JSON object. |
+| `c1i findings routing-rules create --body-file <file> [--insert-at <n>]` | Create a finding routing rule from a JSON object; `--insert-at` shifts the contiguous run at N first. |
 | `c1i findings routing-rules update <rule-id> --body-file <file>` | Update a finding routing rule from a JSON object. |
 | `c1i findings routing-rules delete <rule-id>` | Delete a finding routing rule. |
 | `c1i findings transformation-rules list [--limit <n>]` | List finding transformation rules. Returns a single, fixed-size page; there's no `--page-size` or `--page-token`. |
 | `c1i findings transformation-rules get <rule-id>` | Get a finding transformation rule by ID. |
-| `c1i findings transformation-rules create --body-file <file>` | Create a finding transformation rule from a JSON object. |
+| `c1i findings transformation-rules create --body-file <file> [--insert-at <n>]` | Create a finding transformation rule from a JSON object; `--insert-at` shifts the contiguous run at N first. |
 | `c1i findings transformation-rules update <rule-id> --body-file <file>` | Update a transformation rule from a JSON object. |
 | `c1i findings transformation-rules delete <rule-id>` | Delete a finding transformation rule. |
 | [`c1i findings settings show`](#findings-settings-show) | Show finding detector settings. |
 | `c1i findings settings update --body-file <file>` | Atomically update finding detector settings from a JSON object. |
 | [`c1i findings settings edge show`](#findings-settings-edge-show) | Show which Edge finding categories and subcategories are detected. |
 | [`c1i findings settings edge update`](#findings-settings-edge-update) | Enable or disable Edge finding categories from a JSON object. |
-| `c1i findings audits search [--body-file <file>]` | Search finding audit events from an optional JSON object; without `--body-file`, it searches all accessible audit events. [Paginates](#pagination-and-limits). |
-| `c1i findings shadow-mcp-occurrences search --body-file <file>` | Search occurrences behind shadow MCP findings from a JSON object. [Paginates](#pagination-and-limits). |
+| `c1i findings audits search [--body-file <file>]` (alias `findings audits list`) | Search finding audit events from an optional JSON object; without `--body-file`, it searches all accessible audit events. [Paginates](#pagination-and-limits). |
+| `c1i findings shadow-mcp-occurrences search --body-file <file>` (alias `list`) | Search occurrences behind shadow MCP findings from a JSON object. [Paginates](#pagination-and-limits). |
 
 Output shapes differ by verb: `bulk-state` and `bulk-create-tasks` print `{"bulkActionId": ...}`, `settings update` prints `{"list":[...]}`, `create-task` prints `{"finding":{...},"taskId":...}` (so its IDs are `.taskId` and `.finding.id`), and deletes print `{}`. Every other mutation prints the finding or rule unwrapped like `get`, so its ID is `.id`.
 
@@ -3198,6 +3326,8 @@ Output shapes differ by verb: `bulk-state` and `bulk-create-tasks` print `{"bulk
 A missing `--body-file` searches all accessible findings. Paging belongs to `--page-size` and `--page-token`; a `pageToken` or `pageSize` in the file exits with code 2. `findings audits search` takes the same optional body and the same refusal.
 
 `findings shadow-mcp-occurrences search` also refuses `pageSize`/`pageToken` in its body, but the body is required and must carry the finding's 27-character `findingId`; a body without it gets a `400`.
+
+`findings routing-rules create` and `findings transformation-rules create` accept `--insert-at N` (1–999). It reads the rule list first (authenticated, even under `--dry-run`), shifts the contiguous run at N, N+1, … down one highest-first, then creates the rule at N. A free N shifts nothing; a gap stops the shift; duplicate orders in the shifted run are refused before any move; a rule at 999 blocks the insert only when the running shift reaches it. `--insert-at` overrides any `priority`/`evaluationOrder` already in the body, and a list that returns another page exits `6`. A failure part-way through names the rules already moved and is not rolled back. `findings list`, `findings audits list`, and `findings shadow-mcp-occurrences list` are aliases for their `search` commands.
 
 ### `findings settings show`
 
@@ -3330,13 +3460,13 @@ c1i automations create --display-name <name> [flags]
 | `--display-name string` | Display name. Can't be blank: empty, whitespace, or invisible-only. (Required unless `--body-file`.) |
 | `--description string` | Description. |
 | `--enabled` | Create enabled; `--enabled=false` creates disabled. Omit to send neither, which leaves the server default (`false`). |
-| `--steps-file string` | JSON array of `AutomationStep` objects, sent as `automationSteps` (file, or `-` for stdin). |
+| `--steps-file string` | JSON array of `AutomationStep` objects, sent as `automationSteps`; each step needs a non-empty `stepName` and exactly one step kind, and durations are protobuf strings (`5s`, `7200s`; `2h` is rejected) (file, or `-` for stdin). |
 | `--triggers-file string` | JSON array of `AutomationTrigger` objects, sent as `triggers` (file, or `-` for stdin). |
 | `--body-file string` | Full create-automation request body, verbatim (file, or `-` for stdin); mutually exclusive with every other flag. |
 
 An automation with no triggers runs only through `automations execute`. `--body-file` covers what the flags don't: `circuitBreakerMax`/`circuitBreakerPeriod`, draft steps and triggers, `appId`, annotations, and context. Only one of `--body-file`, `--steps-file`, and `--triggers-file` can read stdin (`-`).
 
-The API currently rejects an enabled creation with no steps with a `500` (`steps cannot be nil`): create it disabled, add steps, then enable it with `automations update --enabled`.
+An enabled creation with no steps is refused locally with exit `2` before any request; create it disabled, add steps, then enable it with `automations update --enabled`.
 
 Prints the automation unwrapped like `get`, so its ID is `.id`. The response's `webhookCapabilityUrl` and `webhookHmacSecret` stay top-level siblings.
 
@@ -3396,10 +3526,11 @@ c1i automations execute <automation-id> [flags]
 | Flag | Description |
 | :--- | :--- |
 | `--context-file string` | JSON object sent as the execution's context — the values the automation's steps read (file, or `-` for stdin). |
+| `--body-file string` | Full `ExecuteAutomation` request JSON object (file, or `-` for stdin); mutually exclusive with `--context-file`. A body id equal to the positional is dropped; a different id exits `2`. |
 | `--wait` | Poll the execution until it ends, or `--wait-timeout` elapses. |
 | `--wait-timeout duration` | Maximum time to wait with `--wait` (default `4m0s`). |
 
-With `--wait`, the execution ID is printed as soon as the execution is accepted, and progress goes to stderr. An execution that ends in `AUTOMATION_EXECUTION_STATE_ERROR` or `_TERMINATE`, or is paused by the circuit breaker, exits `1` with an error naming the state — the execution was started, so the error carries `applied: true`. A timeout also exits `1`, and the execution may still be running. `--dry-run` never polls.
+With `--wait`, the execution ID is printed as soon as the execution is accepted, and progress goes to stderr. `--body-file` sends the complete request, with a context under `{"context":{"context":{...}}}`; an equal body id is removed because the execute request has no body-level id. A plain context object passed to `--body-file` exits `2` with a pointer to `--context-file`. An execution that ends in `AUTOMATION_EXECUTION_STATE_ERROR` or `_TERMINATE`, or is paused by the circuit breaker, exits `1` with an error naming the state — the execution was started, so the error carries `applied: true`. A timeout also exits `1`, and the execution may still be running. `--dry-run` never polls.
 
 **Example:**
 
@@ -3416,8 +3547,9 @@ c1i automations execute "$AUTOMATION" --wait --wait-timeout 10m
 | :--- | :--- |
 | `--state string` | Filter by execution state: `done`, `error`, `pending`, `creating`, `waiting`, `terminate`, or any `AUTOMATION_EXECUTION_STATE_*` value. |
 | `--template-id string` | Filter by automation template (the parent automation's ID). |
+| `--automation-id string` | Alias for `--template-id`; both filter by the automation's ID. Supplying different values for both exits `2`. |
 
-c1i applies `--state` and `--template-id` client-side after fetching each page, because the executions endpoint doesn't support server-side filtering. A narrow filter still scans every page the server returns, so combine it with `--limit` to bound the work.
+`duration` is `null` for a non-terminal execution (pending, creating, or waiting), matching a null `completed_at`; completed rows keep their duration. c1i applies `--state` and `--template-id`/`--automation-id` client-side after fetching each page, because the executions endpoint doesn't support server-side filtering. A narrow filter still scans every page the server returns, so combine it with `--limit` to bound the work.
 
 **Example:**
 
@@ -3874,7 +4006,7 @@ Windows and system installs print a hint but no `upgrade_command`.
 
 With the global `--dry-run` flag, `upgrade` fetches and verifies the release (index, manifest, signature, and TUF root) and checks that the install directory is writable. It prints one JSON object on stdout: `dryRun`, `requests` for the download it would make (`[]` when no download is needed), and an `upgrade` object with the `--check` fields; for a standalone update it also includes `asset_url`, `sha256`, and `destination`. It takes no lock, doesn't prompt, and installs nothing. `--fields` is a usage error unless you pass `--check`.
 
-`upgrade` treats the distribution center as a system beyond C1. A distribution center `404`, `429`, or `5xx` exits `4`, `5`, or `6`, and a same-path redirect loop exits `6`. Any other `4xx`, a refused redirect, a non-JSON `200`, or a TUF, signature, or checksum failure exits `8`.
+`upgrade` treats the distribution center as a system beyond C1. A distribution center `404`, `429`, or `5xx` exits `4`, `5`, or `6`. Any other `4xx`, a refused redirect, a redirect loop, a non-JSON `200`, or a TUF, signature, or checksum failure exits `8`.
 
 ## Service principals
 Manage service principals — tenant-owned non-human identities. The group is aliased as `service-principal` and `sp`, and its `credentials` subgroup as `credential` and `creds`.
@@ -5312,7 +5444,7 @@ Find tool names and their input schemas with `c1i mcp gateway list-tools --full`
 </Accordion>
 
 ## MCP servers
-Register, configure, and inspect the MCP servers under a C1 app. C1 models an MCP server as a connector under an app, so you address one with `--app-id` plus its connector ID. Hosted servers run inside C1 from a catalog entry; external servers point at a third-party MCP URL. C1 seals auth secrets server-side, so reads only return `*_configured` booleans.
+Register, configure, and inspect the MCP servers under a C1 app. C1 models an MCP server as a connector under an app, so you address one with `--app-id` plus its connector ID. Hosted servers run inside C1 from a catalog entry; external servers point at a third-party MCP URL. C1 seals auth secrets server-side, so reads only return `…Configured` booleans such as `bearerTokenConfigured` or `oauth2CredentialsConfigured`.
 
 After you register a server, its tools start in the pending-review state. Approve them with [`c1i mcp tools approve`](#mcp-tools-approve) before the gateway proxies calls to them.
 
@@ -5331,7 +5463,7 @@ After you register a server, its tools start in the pending-review state. Approv
 | [`c1i mcp servers test-connection`](#mcp-servers-test-connection) | Probe an external MCP server's reachability. |
 | [`c1i mcp servers discover-oidc`](#mcp-servers-discover-oidc) | Fetch an issuer's OIDC discovery document. |
 | [`c1i mcp servers catalog list`](#mcp-servers-catalog-list) | List the hosted MCP server catalog entries. |
-| `c1i mcp servers catalog get <catalog-id>` | Get one catalog entry by its catalog ID, including the full `authModes` and `config_schema` that you need to build a `register` request. Each auth mode carries its own `scopes` (required) and `optionalScopes`. |
+| `c1i mcp servers catalog get <catalog-id>` | Get one catalog entry by its catalog ID, including the full `authModes` and `configSchema` that you need to build a `register` request. Each auth mode carries its own `scopes` (required) and `optionalScopes`. |
 | [`c1i mcp servers connections list`](#mcp-servers) | List the calling user's per-user (passthrough) MCP connections. [Paginates](#pagination-and-limits). |
 
 ### `mcp servers get`
