@@ -6,9 +6,9 @@ description: Install c1i and connect it to your C1 tenant to automate C1 from sc
 sidebarTitle: "Install c1i"
 ---
 
-{/* Editor Refresh: 2026-11-20 */}
+{/* Editor Refresh: 2026-12-09 */}
 
-Install c1i, point it at your tenant, and log in once; every command after that uses the stored credential.
+Install c1i, point it at your tenant, and log in; every command after that uses the stored credential. Browser-login credentials expire after 30 days by default, so rerun `auth login` or use `auth rotate` before they expire.
 
 ## What is c1i?
 
@@ -29,7 +29,7 @@ C1 provides two CLIs. Use Cone when you work at the terminal interactively, and 
 | Output format | Tables and interactive prompts | NDJSON and JSON |
 | Key workflows | Search, get, and drop entitlements | List, query, and manage C1 objects |
 | API coverage | Access request workflows | Broad API coverage, plus raw endpoint access |
-| Prompts | Yes | Only during `c1i auth login` and `c1i upgrade` |
+| Prompts | Yes | Only during `c1i auth login`, `c1i auth rotate`, and `c1i upgrade` |
 
 See [Install Cone](/product/cli/install) to set up Cone.
 
@@ -48,7 +48,7 @@ brew install conductorone/baton/c1i
 # Go
 go install github.com/ConductorOne/c1i@latest
 
-# Container image (tags omit the leading "v", for example 0.12.0)
+# Container image (tags omit the leading "v", for example 0.13.0)
 docker pull public.ecr.aws/conductorone/c1i:<version>
 ```
 
@@ -102,7 +102,9 @@ Confirm that the code on the page matches the one in your terminal, then click *
 </Step>
 </Steps>
 
-c1i stores the new credential for your tenant. In an interactive terminal, if the URL didn't come from `~/.c1i.yaml`, c1i then offers to save it there; press Enter to accept. Without a terminal and with no URL configured, `c1i auth login` exits with an error. See [Credential storage](#credential-storage) for where c1i keeps credentials on each platform.
+c1i stores the new credential for your tenant. Browser-login credentials expire after 30 days by default; pass `--expires` for a different lifetime or `--no-expiry` for an offline install. In an interactive terminal, if the URL didn't come from `~/.c1i.yaml`, c1i then offers to save it there; press Enter to accept. Without a terminal and with no URL configured, `c1i auth login` exits with an error. See [Credential storage](#credential-storage) for where c1i keeps credentials on each platform.
+
+To rotate a credential that may have leaked, or to extend one that is about to expire, run `c1i auth rotate`. It creates and stores a new browser-login credential, then revokes the previous personal client c1i created and recorded. The previous credential stays active until the new one is stored; a failed revoke leaves it active and exits non-zero. Rotate can only revoke a client c1i 0.13.0 or later created and recorded: a credential stored by 0.12.0 or earlier has no record, so rotate leaves it active with a warning — delete it under personal clients in C1.ai, or log in again and then remove the old client (logging in again leaves the old client active). Revocation stops new token mints immediately, but an already-minted token is rejected only after C1's session credential cache refreshes, roughly a minute later. A browser login also revokes the previous personal client by default; pass `--keep-previous` to keep it.
 
 ## Limit the credential to specific roles
 
@@ -119,7 +121,7 @@ c1i auth login --choose-roles
 - A terminal login with no stored credential asks whether to keep all of your roles or choose; press Enter to keep them all, or pass `--choose-roles=false` to skip the question.
 - A scoped credential keeps only the overlap between its roles and your own access, so c1i offers the roles you hold, Basic User, and Read-Only Administrator. Super Administrators and Read-Only Administrators see every role.
 - `--scoped-role` takes a role name, such as `basic-user`, `Basic User`, or `system:user`, or a role ID from `c1i roles list`. A name that matches no role you can scope to exits with code 2 before your credential is created, and an unknown ID exits with code 4.
-- c1i checks the new credential with C1 before storing it, and deletes it if C1 scoped it differently or its roles give it no access. To read the role list, c1i briefly creates a temporary credential and deletes it before creating yours.
+- c1i checks the new credential with C1 before storing it, and deletes it if C1 scoped it wider than asked or its roles give it no access. To read the role list, c1i briefly creates a temporary credential and deletes it before creating yours.
 
 The credential appears in C1 as "Created by c1i (Basic User)", and c1i prints its scope. Commands its roles don't cover fail with a permission error.
 
@@ -147,7 +149,10 @@ c1i auth whoami
 # Print a short-lived access token for calling the C1 API directly
 c1i auth token
 
-# Remove the stored credential for your tenant
+# Replace the stored credential and revoke the client c1i created
+c1i auth rotate
+
+# Remove the stored credential and revoke the client c1i created
 c1i auth logout
 ```
 
@@ -157,11 +162,11 @@ Before a script makes changes, run `c1i auth whoami --fields tenant` to confirm 
 
 c1i reads credentials from the first source that has them, in this order:
 
-1. Environment variables: set `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET`, along with `C1I_URL`, for scripts, CI runners, and containers. Set both: if only one is set, c1i exits with code 2, except for `auth login` and `auth logout`, which still run and warn on stderr. c1i doesn't store these credentials.
-2. OS keyring: Keychain on macOS, Credential Manager on Windows, and Secret Service (such as gnome-keyring or KeePassXC) on Linux. c1i uses it whenever one is available.
-3. File fallback: a `0600` file under your config directory: `~/.config/c1i/credentials/` on Linux, `~/Library/Application Support/c1i/credentials/` on macOS, and `%AppData%\c1i\credentials\` on Windows. c1i uses it when no OS keyring is available, which is typical on headless Linux servers, containers, CI runners, and WSL without a desktop environment.
+1. Environment variables: set `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET`, along with `C1I_URL`, for scripts, CI runners, and containers. Set both: if only one is set, c1i exits with code 2, except for `auth login`, `auth rotate`, and `auth logout`, which still run and warn on stderr. c1i doesn't store these credentials.
+2. OS keyring: Keychain on macOS, Credential Manager on Windows, and Secret Service (such as gnome-keyring or KeePassXC) on Linux. c1i prefers the keyring when it is available.
+3. File fallback: a `0600` file under your config directory: `~/.config/c1i/credentials/` on Linux, `~/Library/Application Support/c1i/credentials/` on macOS, and `%AppData%\c1i\credentials\` on Windows. c1i uses it when no OS keyring is available, which is typical on headless Linux servers, containers, CI runners, and WSL without a desktop environment. If login or rotate falls back to the file while the keyring is unavailable, the recorded backend keeps using that file credential after the keyring returns; rerun `auth login` to move back to the keyring.
 
-`c1i auth login` writes to the OS keyring when it can and falls back to the file. `c1i auth status` reports which source supplied the active credentials.
+`c1i auth login` writes to the OS keyring when it can and falls back to the file when no keyring is available. If a readable keyring-backed credential's keyring fails only as the new credential is stored, login and rotate change nothing rather than write a copy the keyring would shadow. An already-unavailable keyring at the start of login/rotate is recovered through the file store, and the recorded previous client is revoked by id; logout refuses while a residual keyring copy cannot be cleared. A permission-denied stored credential still stops rotate before it creates a replacement. Set `C1I_REFUSE_FILE_CREDENTIAL=1` to make a missing keyring a hard failure (exit `1`) instead of using the file fallback; an unparseable value exits `2`. `c1i auth status` reports which source supplied the active credentials and the credential class/expiry when metadata is available.
 
 To avoid minting a new access token for every command, c1i caches it in the OS keyring, or in a `0600` file under `tokens/` in your config directory on Unix-like hosts without a keyring. On those hosts, each write to the file cache deletes expired or unusable token files left in that folder. `c1i auth token` always mints a fresh token. Set `C1I_NO_TOKEN_CACHE=1` to turn the cache off.
 
@@ -176,8 +181,12 @@ c1i docs search "access requests"
 # List all API endpoints
 c1i docs endpoints
 
-# Show the schema for one endpoint
+# Show the schema for one endpoint, optionally one HTTP method
 c1i docs endpoint /api/v1/users
+c1i docs endpoint /api/v1/users --method get
+
+# Show one named component schema
+c1i docs schema AutomationStep
 
 # Fetch a full documentation page by its path
 c1i docs page product/admin/campaigns
@@ -191,7 +200,7 @@ c1i docs map
 c1i docs map --json
 ```
 
-The endpoint commands read the public API spec, which c1i caches for 24 hours. See [Docs commands](/product/cli/c1i-commands#docs) for the spec source and cache location.
+`docs endpoints`, `docs endpoint`, `docs schema`, and `docs openapi` read the public API spec, which c1i caches for 24 hours. See [Docs commands](/product/cli/c1i-commands#docs) for the spec source and cache location.
 
 ## Uninstall c1i
 
@@ -201,10 +210,10 @@ To uninstall c1i completely:
 
 <Steps>
 <Step>
-Unset `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET` if both are set, including in any shell profile that exports them. Otherwise logout still removes the stored credentials, but drops the cached token for the environment-variable credentials instead of the token for the stored credentials.
+Unset `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET` if both are set, including in any shell profile that exports them. Otherwise logout still removes the stored credentials and drops the cached tokens for both the stored and environment-variable credentials.
 </Step>
 <Step>
-Run `c1i auth logout` once for each tenant you've logged in to. Logout removes the stored credentials and their cached token. A token cached under credentials you have since replaced stays in the keyring.
+Run `c1i auth logout` once for each tenant you've logged in to. Logout removes the stored credentials and their cached token, and revokes the personal client c1i created and recorded. If logout exits non-zero, the stored credential may still be present and the client may still be active: rerun it, or revoke the client under personal clients in C1.ai before deleting the config directory. Check C1.ai for a client created by c1i 0.12.0 or earlier; it has no recorded metadata and is left active with a warning. A token cached under a credential replaced by an older c1i, or outside c1i, may remain.
 
 ```shell
 c1i auth logout --url example.conductor.one
@@ -248,10 +257,10 @@ c1i output is built for programs to parse:
 
 - List and search commands, such as `users list` and `apps list`, output NDJSON: one JSON object per line.
 - Single-object commands, such as `users get` and `auth whoami`, output formatted JSON.
-- Commands that change something, such as `apps create` and `tasks approve`, print the API's response as formatted JSON, unwrapped the same way the matching `get` command unwraps it. Read an ID with `jq -er .id`; the ID path differs for a few commands, such as `.connectorId` for an MCP server. Deletes and other empty responses print `{}`, and exit code `0` means success. `--fields` isn't allowed on these commands, or on the raw reads `mcp gateway call`, `findings settings show`, `findings settings edge show`, and `settings ai-governance tenant-defaults`.
-- `auth login`, `auth status`, and `auth logout` print plain text.
+- Commands that change something, such as `apps create` and `tasks approve`, print the API's response as formatted JSON, unwrapped the same way the matching `get` command unwraps it. Read an ID with `jq -er .id`; the ID path differs for a few commands, such as `.connectorId` for an MCP server. Deletes and other empty responses print `{}`, and exit code `0` means success. `--fields` isn't allowed on these commands, or on the raw reads `auth token`, `mcp gateway call`, `findings settings show`, `findings settings edge show`, and `settings ai-governance tenant-defaults`.
+- `auth login`, `auth rotate`, `auth status`, and `auth logout` print plain text.
 - The `api` command outputs formatted JSON, or NDJSON when you add `--paginate`.
-- The `docs` commands vary by subcommand: NDJSON for `search` and `endpoints`, Markdown for `page`, `readme`, and `changelog`, JSON for `endpoint`, and YAML for `openapi`.
+- The `docs` commands vary by subcommand: NDJSON for `search` and `endpoints`, Markdown for `page`, `readme`, `changelog`, `guide`, and `agents`, JSON for `endpoint` and `schema`, YAML for `openapi`, and text for `map` (`--json` for JSON).
 
 List commands fetch every page by default. To page manually, pass `--page-token`. To cap the number of results, pass `--limit`; c1i requests only as many results as it needs.
 
