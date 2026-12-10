@@ -10,7 +10,7 @@ Metadata:
       - Label: { default: C1 connection }
         Parameters: [ExternalId, TrustedPrincipalArn, RoleName]
       - Label: { default: Permissions }
-        Parameters: [EnableProvisioning]
+        Parameters: [EnableProvisioning, EnablePolicyAttachment]
       - Label: { default: AWS Organizations (deploy from the management account) }
         Parameters: [MemberRoleName, MemberAccountTargets]
 
@@ -24,7 +24,9 @@ Parameters:
   TrustedPrincipalArn:
     Type: String
     Default: arn:aws:iam::765656841499:role/ConductorOneService
-    Description: C1 service role allowed to assume the role. Keep the default unless C1 tells you otherwise.
+    Description: >-
+      C1 service role allowed to assume the role. Keep the default for the cloud-hosted connector.
+      For a self-hosted connector, use the ARN of the identity the connector runs as.
   RoleName:
     Type: String
     Default: ConductorOneIntegration
@@ -35,6 +37,14 @@ Parameters:
     AllowedValues: ["true", "false"]
     Default: "true"
     Description: Grant the write permissions C1 needs to provision and deprovision access.
+  EnablePolicyAttachment:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: >-
+      Requires EnableProvisioning. Let C1 attach IAM managed policies to users, groups and roles.
+      C1 can then attach any policy, including AdministratorAccess, to any principal, its own role
+      included, so the role becomes equivalent to an administrator.
   MemberRoleName:
     Type: String
     Default: ""
@@ -59,10 +69,20 @@ Rules:
       - Assert: !Not [!Equals [!Ref MemberRoleName, ""]]
         AssertDescription: Set MemberRoleName when MemberAccountTargets is set.
       - Assert: !Not [!Equals [!Ref MemberRoleName, OrganizationAccountAccessRole]]
-        AssertDescription: OrganizationAccountAccessRole already exists in member accounts; choose a new MemberRoleName.
+        AssertDescription: >-
+          AWS creates OrganizationAccountAccessRole in accounts the organization created, so this
+          stack cannot create that name there. Choose a new MemberRoleName.
+  PolicyAttachmentNeedsProvisioning:
+    RuleCondition: !Equals [!Ref EnablePolicyAttachment, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableProvisioning, "true"]
+        AssertDescription: Set EnableProvisioning to true when EnablePolicyAttachment is true.
 
 Conditions:
   Provisioning: !Equals [!Ref EnableProvisioning, "true"]
+  PolicyAttachment: !And
+    - !Condition Provisioning
+    - !Equals [!Ref EnablePolicyAttachment, "true"]
   UsesMemberRoles: !Not [!Equals [!Ref MemberRoleName, ""]]
   CreatesMemberRoles: !Not [!Equals [!Ref MemberAccountTargets, ""]]
 
@@ -206,9 +226,6 @@ Resources:
                   Effect: Allow
                   Resource: "*"
                   Action:
-                    - iam:AttachUserPolicy
-                    - iam:AttachRolePolicy
-                    - iam:AttachGroupPolicy
                     - iam:DetachUserPolicy
                     - iam:DetachRolePolicy
                     - iam:DetachGroupPolicy
@@ -217,11 +234,24 @@ Resources:
                     - iam:DeleteGroupPolicy
                 - !Ref AWS::NoValue
               - !If
+                - PolicyAttachment
+                - Sid: IAMPolicyAttachment
+                  Effect: Allow
+                  Resource: "*"
+                  Action:
+                    - iam:AttachUserPolicy
+                    - iam:AttachRolePolicy
+                    - iam:AttachGroupPolicy
+                - !Ref AWS::NoValue
+              - !If
                 - UsesMemberRoles
                 - Sid: AssumeMemberAccountRole
                   Effect: Allow
                   Resource: !Sub arn:${AWS::Partition}:iam::*:role/${MemberRoleName}
                   Action: sts:AssumeRole
+                  Condition:
+                    StringEquals:
+                      aws:ResourceOrgID: !Sub "${!aws:PrincipalOrgID}"
                 - !Ref AWS::NoValue
 
   MemberRoles:
@@ -237,8 +267,6 @@ Resources:
       ManagedExecution:
         Active: true
       Capabilities: [CAPABILITY_NAMED_IAM]
-      OperationPreferences:
-        MaxConcurrentPercentage: 100
       Parameters:
         - ParameterKey: MemberRoleName
           ParameterValue: !Ref MemberRoleName
@@ -246,6 +274,8 @@ Resources:
           ParameterValue: !GetAtt ConductorOneRole.Arn
         - ParameterKey: EnableProvisioning
           ParameterValue: !Ref EnableProvisioning
+        - ParameterKey: EnablePolicyAttachment
+          ParameterValue: !Ref EnablePolicyAttachment
       StackInstancesGroup:
         - Regions: [!Ref AWS::Region]
           DeploymentTargets:
@@ -257,8 +287,12 @@ Resources:
           MemberRoleName: { Type: String }
           ManagementRoleArn: { Type: String }
           EnableProvisioning: { Type: String, AllowedValues: ["true", "false"] }
+          EnablePolicyAttachment: { Type: String, AllowedValues: ["true", "false"] }
         Conditions:
           Provisioning: !Equals [!Ref EnableProvisioning, "true"]
+          PolicyAttachment: !And
+            - !Condition Provisioning
+            - !Equals [!Ref EnablePolicyAttachment, "true"]
         Resources:
           MemberRole:
             Type: AWS::IAM::Role
@@ -323,15 +357,22 @@ Resources:
                             - iam:DeleteServiceSpecificCredential
                             - iam:DeactivateMFADevice
                             - iam:DeleteUser
-                            - iam:AttachUserPolicy
-                            - iam:AttachRolePolicy
-                            - iam:AttachGroupPolicy
                             - iam:DetachUserPolicy
                             - iam:DetachRolePolicy
                             - iam:DetachGroupPolicy
                             - iam:DeleteUserPolicy
                             - iam:DeleteRolePolicy
                             - iam:DeleteGroupPolicy
+                        - !Ref AWS::NoValue
+                      - !If
+                        - PolicyAttachment
+                        - Sid: IAMPolicyAttachment
+                          Effect: Allow
+                          Resource: "*"
+                          Action:
+                            - iam:AttachUserPolicy
+                            - iam:AttachRolePolicy
+                            - iam:AttachGroupPolicy
                         - !Ref AWS::NoValue
 
 Outputs:
