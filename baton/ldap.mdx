@@ -133,6 +133,39 @@ Two requirements come from the C1 side rather than from LDAP:
   The connector's bind account must have permission to modify the target entry.
 </Note>
 
+#### DN escaping for non-standard LDAP parsers
+
+Some LDAP servers and gateways use a DN parser that does not follow RFC 4514. These parsers reject a DN when a value contains an unescaped `#` or space in the middle. An example is a user ID such as `a#001111` in a directory that fronts a mainframe system. The server then returns an error for every read or write that uses that DN.
+
+Set `escape-dn-hash-and-space` to send these DNs in escaped form:
+
+| Flag | Environment variable | Default | Description |
+| ---- | -------------------- | ------- | ----------- |
+| `--escape-dn-hash-and-space` | `BATON_ESCAPE_DN_HASH_AND_SPACE` | `false` | Escapes '#' and spaces inside DN values, even where RFC 4514 does not require it, for compatibility with non-standard LDAP parsers. |
+
+When you enable this option, the connector sends exactly these changes. This behavior is a fixed contract:
+
+- Each space inside a DN value is sent as `\ ` (a backslash followed by a space).
+- Each `#` that does not start a DN value is sent as `\#` (a backslash followed by `#`).
+- The connector sends no other change. For example, `uid=a#001111,ou=people,dc=example,dc=com` becomes `uid=a\#001111,ou=people,dc=example,dc=com`, and `cn=John Smith,ou=people,dc=example,dc=com` becomes `cn=John\ Smith,ou=people,dc=example,dc=com`.
+- The set of escaped characters will not change in later versions. Other characters get separate options.
+
+Where the connector applies this:
+
+- It applies the escaping to search base DNs and to add, modify, and delete requests.
+- It also escapes the values of these DN-valued attributes: `member`, `uniqueMember`, and `roleOccupant`.
+
+What stays the same:
+
+- The option does not change how a leading `#` or a leading or trailing space is written. The connector already sends them as `\#` and `\ `.
+- Values that are already escaped stay as they are. The connector does not escape them twice.
+- The connector does not change the DN separators or the `=` between an attribute type and its value.
+- Resource IDs, DN matching, and caching are not affected. Only the DN that the connector sends to the server changes.
+- The escaped DN is valid RFC 4514. A parser decodes it to the same value as the original DN.
+- The default behavior is unchanged.
+
+Enable this option only when the server rejects DNs that contain an unescaped `#` or space inside a value.
+
 
 ## Gather LDAP credentials 
 
