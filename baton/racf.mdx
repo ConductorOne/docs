@@ -32,6 +32,7 @@ The IBM RACF connector supports [automatic account provisioning and deprovisioni
 - Group provisioning connects users to and removes users from RACF groups.
 - New accounts need a user ID (1–8 characters of A-Z, 0-9, @, # or $; users who log on to TSO need one that does not start with a digit) and an existing default group. Passwords are at most 8 characters and are set as expired unless the connector is configured to set them as not expired (`BATON_RACF_PASSWORD_NOEXPIRED`) and the request does not force a change at next logon. Setting them as not expired needs system SPECIAL or UPDATE access to the FACILITY profile IRR.PASSWORD.RESET; group-SPECIAL is not enough.
 - Disabled accounts are revoked RACF users: their revoke date has passed and no later resume date has been reached, or their RACF attributes include REVOKE or REVOKED. Users with the PROTECTED attribute sync as service accounts.
+- RACF revoke, resume, creation and last access dates carry no time zone; last access is recorded in z/OS local time. They are read in the z/OS time zone set on the connector (`BATON_RACF_TIME_ZONE`, UTC by default). If it does not match the z/OS local time, revoked status can be wrong near midnight and creation times are off by the difference. Last login is shifted by the same difference.
 
 ### Connector actions
 
@@ -43,7 +44,7 @@ Connector actions are custom capabilities that extend C1 automations with app-sp
 
 | Action name | Additional fields | Description |
 |-------------|-------------------|-------------|
-| enable_user | `user_id` (string, required) | Resumes a revoked RACF user |
+| enable_user | `user_id` (string, required) | Resumes a revoked RACF user. A user that is not revoked and has no revoke date is left unchanged. |
 | disable_user | `user_id` (string, required) | Revokes a RACF user. The user profile and its group connections are kept. |
 
 ## Gather IBM RACF credentials
@@ -61,6 +62,7 @@ The connector signs in to the z/OS LDAP server as a RACF user and runs every ope
     - The LDAP URL (`ldaps://host:port`, or `ldap://host:port` with StartTLS). Over plain `ldap://` without StartTLS, the connector's password and provisioned passwords are sent unencrypted.
     - The SDBM suffix, for example `cn=RACFDB`.
     - The CA certificate that signed the LDAP server certificate, if it is issued by an internal CA.
+    - That the LDAP server accepts TLS 1.2, which the connector requires. If it allows only older versions, the administrator sets `GSK_PROTOCOL_TLSV1_2=ON` in the LDAP server's environment variables file and restarts it.
   </Step>
 
   <Step>
@@ -72,7 +74,7 @@ The connector signs in to the z/OS LDAP server as a RACF user and runs every ope
   </Step>
 
   <Step>
-    Give the user the SPECIAL attribute, or group-SPECIAL over the groups that own the profiles in scope. The connector needs this authority both to list profiles and to provision. If the user cannot see any user or group profiles, the sync fails with an error ending in "the bound user lacks RACF authority to search these profiles". If you narrow a group-SPECIAL user's scope, C1 treats the profiles that dropped out as removed. If you do not want C1 to provision, leave `BATON_PROVISIONING` out of the connector configuration.
+    Give the user the SPECIAL attribute, or group-SPECIAL over the groups that own the profiles in scope. The connector needs this authority to list profiles and to provision. If C1 only syncs, AUDITOR or ROAUDIT is enough to list and read profiles. If the user cannot see any user or group profiles, the sync fails with an error ending in "the bound user lacks RACF authority to search these profiles". If you narrow a group-SPECIAL user's scope, C1 treats the profiles that dropped out as removed. If you do not want C1 to provision, leave `BATON_PROVISIONING` out of the connector configuration.
   </Step>
 </Steps>
 
@@ -173,6 +175,10 @@ To complete this task, you'll need:
 
       # Optional: set provisioned and rotated passwords as not expired
       # BATON_RACF_PASSWORD_NOEXPIRED: "true"
+
+      # Optional: IANA name of the z/OS local time zone shown by the D T console command,
+      # not a shell's TZ (default UTC). Etc/GMT+4 is a fixed UTC-4: the Etc/GMT sign is inverted.
+      # BATON_RACF_TIME_ZONE: America/Chicago
 
       # Optional: include if you want C1 to provision access using this connector
       BATON_PROVISIONING: "true"
