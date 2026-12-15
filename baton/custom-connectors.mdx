@@ -1,80 +1,133 @@
 ---
 title: "Build a connector with C1AI"
 sidebarTitle: "Build a connector with C1AI"
-description: "Use in-app authoring to describe an application to the C1AI assistant and get a hosted connector that syncs its users, groups, and roles into C1."
+description: "Build a hosted connector with C1AI to sync access data, grant and revoke access, and create or delete user accounts."
 ---
 
-{/* Editor Refresh: 2026-12-09 */}
+{/* Editor Refresh: 2026-12-15 */}
 
-Custom connectors let you bring an application into C1 when no pre-built connector exists for it. Describe the application to the C1AI assistant, and the assistant builds a connector and tests it against the application's API. After you approve the connector, it runs on C1-hosted infrastructure, so there is nothing to install or operate on your side.
+Connect an application to C1 by describing its API and the access you want to manage to the C1AI assistant. The assistant builds and tests a custom connector; you review it before it runs in production. C1 hosts the connector, so there is nothing to install or operate yourself.
 
 ## When to use a custom connector
 
-C1 offers several ways to connect an application, and [Choose how to connect an application](/baton/connection-options) compares them. Use a custom connector when:
+Use a custom connector when no pre-built connector covers the API and access scope you need. The assistant checks the catalog first and compares sync and provisioning support for each requested resource type. A pre-built connector might cover some of your requirements without covering all of them.
 
-- The application has an HTTP API with published documentation or an OpenAPI specification, and no pre-built connector covers it. The C1AI assistant checks the catalog before it builds anything.
-- You want to sync who has access to what: users, groups, roles, and the entitlements and grants between them.
-- You want C1 to build, test, and host the connector, and you don't want to write code.
+Custom connectors support these operations when the application's API and the connector implement them:
 
-If you need to grant or revoke access, run custom actions, or connect a system that isn't reachable from the internet, choose one of the other options instead.
+| Operation | What it does |
+| --- | --- |
+| Sync | Read users, groups, roles, entitlements, and grants into C1. |
+| Grant and revoke | Add or remove access, such as a user's group membership. This does not create or delete the group. |
+| Create and delete accounts | Create or delete user accounts. Account deletion is not suspension. |
+
+For other protocols, private-network APIs, or additional write operations, see [Choose how to connect an application](/baton/connection-options).
 
 ## Build a connector
 
-Follow these steps to build a connector with the C1AI assistant. You can ask the assistant for help at any point, and it can make changes in plain language.
+Confirm the scope with the assistant, test it with non-production credentials, and approve the completed version from your own C1 session.
 
 ### Before you begin
 
 Make sure you have:
 
-- **Connector permissions.** Anyone who can create or add a connector today can create, test, and approve a custom connector. Activating an approved connector additionally requires being an owner of that connector.
-- **API documentation.** The assistant works from the application's official OpenAPI specification and looks it up for you when the vendor publishes one. If the vendor doesn't, upload the specification or API documentation yourself.
-- **An API endpoint that lists users.** If the application's API can't list users or members, the assistant tells you a connector isn't a good fit instead of building one that can't sync.
-- **Read-only API credentials** for the application, created in the application itself. You enter these in C1, never in the chat.
+- **Connector-authoring permissions** to create and test the connector, and a **Super Administrator** for production-only testing acceptance, approval, and activation. See [C1 user roles](/product/admin/user-roles).
+- **An official, machine-readable API specification**, such as OpenAPI. The assistant looks for the vendor's specification; if it cannot obtain one, provide an authoritative specification rather than asking it to invent one from prose.
+- **An HTTP API reachable over HTTPS on the public internet.**
+- **A non-production account with representative data** and credentials with the read permissions and requested write permissions needed for testing. Production credentials come later, for final validation and live operation.
+
+If **Build custom connector** is unavailable, contact the C1 Support team about access to custom connectors.
 
 <Steps>
   <Step title="Describe the connector">
-    Go to **Applications** > **Connectors**, select **Build custom connector**, then **Build with C1AI**. Tell the assistant what you want, such as "Build an Acme connector that syncs users and roles." Name the application and the kinds of access you care about.
+    Go to **Applications** > **Connectors**, select **Build custom connector**, then **Build with C1AI**. Name the application, the resources to sync, and any writes you need, such as "Sync users and groups, and grant and revoke group membership."
 
-    The assistant confirms that no pre-built connector exists for the application and finds its API specification. It asks you about anything it can't determine from the documentation, such as which objects should become groups or roles in C1.
+    Confirm the assistant's scope and authentication proposal before it builds the connector. Identify any requirements a pre-built connector does not cover.
   </Step>
   <Step title="Review the access model">
-    The assistant proposes how the application's objects map to C1 resource types, entitlements, and grants, and then writes the connector. You can ask for changes in plain language at any point.
+    Review how the application's objects map to resource types, entitlements, and grants. Confirm each requested write operation. The assistant starts with a small working connector, then expands it to the agreed scope.
   </Step>
-  <Step title="Enter credentials">
-    Open the connector's **Details** page, go to **Settings**, and enter the application's base URL and credentials. C1 stores credentials encrypted, and the assistant can't see them.
+  <Step title="Enter testing credentials">
+    Use the secure credential form the assistant presents. If you use the connector page instead, open **Details** > **Settings** and select **Testing credentials**. Enter the application's full base URL and the credentials there, never in chat.
+
+    Save the form so the assistant can continue. The testing set is stored separately from production credentials and supports both development read tests and write tests.
+
+    If no sandbox is available, follow [production-only testing](#test-with-production-only-when-necessary) instead of putting production credentials in the testing set.
   </Step>
-  <Step title="Run a test">
-    The assistant runs the connector against the real application with your credentials, using a small sample of data. The test checks that authentication works, that every resource type the connector declares returns records, and that paging works correctly. Data read during the test is counted and then discarded when the test completes.
+  <Step title="Review development tests">
+    The assistant runs bounded read tests, then tests declared writes separately. For a grant/revoke pair on a shared or uncertain site, provide a safe nonmember and an editable throwaway group. For account tests, use a disposable account email domain you control. Never use a pre-existing account as the delete-test target.
+
+    Review the actual targets, each operation's result, and any changes left behind. Follow [Review write-test results](#review-write-test-results); a passing summary does not prove every operation worked.
   </Step>
-  <Step title="Review the result">
-    An independent review checks the test evidence before the connector can be approved. If the review finds a problem, the assistant explains it and offers to fix it. For common causes of a failed test, see the [FAQ](#faq).
+  <Step title="Complete production final validation">
+    Once the full scope is implemented, enter **Production credentials** when requested. C1 uses them for a final read test of the completed version and for the active connector. A testing-credential pass or write-test result does not replace production final validation.
+
+    Production final validation is read-only; it does not prove production write permissions.
+
+    The assistant reuses valid saved credentials. It should request another set only when that set is needed or its authentication requirements have changed.
   </Step>
   <Step title="Approve and activate">
-    When the test passes, approve the connector. You confirm approval in C1, and the approval is valid for 15 minutes. An approval can be used once. If it expires before you activate, create a new approval from the same page — the connector and its test results are unchanged. The assistant then activates the connector and runs the first sync. After that, the connector syncs on the normal schedule and appears with your other connectors under **Connectors**.
+    A Super Administrator reviews the version, its declared writes, test results, and leftovers, then selects **Approve & activate** or **Activate** in their own signed-in C1 session. The assistant cannot approve or activate a connector; an API key or service principal cannot substitute for your login.
+
+    Approval covers the listed operations, including those marked not tested or not confirmed. A missing required write result or a failed operation blocks activation. If a review link expires, request a new one rather than repeating a write test to refresh the link.
   </Step>
 </Steps>
 
-## How custom connectors are tested and hosted
+After activation, the assistant starts one verification sync and reports its outcome. Spot-check the expected resources, memberships, and representative IDs in C1; counts alone do not prove every record is correct. Later syncs run on the connector's normal schedule.
 
-The assistant writes the connector as a small program that describes how to call the application's API and how to turn the responses into C1 resources. The program runs on a connector runtime that C1 hosts and maintains, so you receive runtime updates and security fixes automatically.
+## Use separate testing and production credentials
 
-A connector can't go live until it passes a test against the real API with your credentials. The test is a bounded sample of a few pages per resource type, not a full sync. That's enough to catch the problems that most often affect a new integration, such as a wrong endpoint, a missing API key permission, or broken pagination, while keeping the load on the application small. All test calls are read-only, so the connector can't change anything in the application during a test.
+Testing credentials are for development reads and writes. Production credentials are for final validation and the active connector. Even a sync-only connector starts with testing credentials.
 
-The test produces an evidence record of the requests made and the responses received. A second AI model, separate from the one that wrote the connector, reviews that evidence against the connector's declared behavior and the API specification. The connector is eligible for approval only if the review accepts the evidence. The model that built a connector never grades its own work, which is what lets you trust a connector you didn't write.
+<Warning>
+Write tests make real changes and can create or delete accounts. Before approval, connector code can send any request its credentials permit, not just requests for the selected test user or entitlement. Use an isolated, disposable non-production account and least-privilege credentials. C1 cannot verify that an account is isolated; putting the same production account in both credential sets does not make it a sandbox.
+</Warning>
 
-## Manage a custom connector
+Never store production credentials as testing credentials to avoid the production-testing decision. Saving one set does not replace the other, and saving production credentials is not consent to use them for development tests.
 
-C1 keeps every build as a version. Updating, activating, and rolling back a connector are explicit owner actions.
+### Test with production only when necessary
 
-- **Update it.** Ask the assistant to change the connector, such as "Add teams to my Acme connector." The assistant edits the connector, runs a new test, and asks you to approve the new version before it replaces the active one.
-- **Roll it back.** If a new version causes problems, go to the connector's **Revisions** tab and roll back to the previously active version. Rollback also needs owner approval.
-- **Remove it.** You can remove a connector that hasn't been activated from its **Details** page. To stop an active connector from syncing, disable it under **Connectors**, as you would any other connector.
+If no sandbox is available and you choose production-only development testing, tell the assistant. This is not recommended.
+
+1. Save production credentials in the secure form if they are missing.
+2. Have a Super Administrator open the separate production-testing decision when the assistant presents it, or select **Review production testing** on the authoring page.
+3. Read the statement and provide the named targets and disposable account domain the form requires for your operations. Read-only acceptance does not authorize write tests.
+4. The Super Administrator accepts from their own signed-in session. A chat message or credential save is not recorded acceptance.
+
+The confirmation shows the accepted read scope or write targets. Replacing production credentials or adding or replacing testing credentials invalidates earlier acceptance. Ordinary production final validation does not require production-only development-testing acceptance.
+
+## Review write-test results
+
+Read tests check authentication, read projections, and bounded sync behavior. They do not prove writes. A write test records what C1 requested and what the connector reported, including any read-back; this is not independent verification of the application's state.
+
+| Write result | What you should understand |
+| --- | --- |
+| Tested, connector-reported | The connector reported success and its own read showed the change. Verify important changes in the application itself. |
+| Tested, not confirmed | The connector reported success, but its read did not establish the change or the operation is asynchronous. |
+| Not tested | The operation was not exercised. Read the reason; do not treat a passing run as proof it worked. |
+| Failed | The operation returned an error. Review its code and message; activation is blocked. |
+
+### Verify leftovers and uncertain outcomes
+
+A reported undo alone is not proof of cleanup. Check the original test evidence and the application's state.
+
+For every leftover, ask the application administrator to verify its current state and decide what to do before continuing. Consider keeping or resetting test data only in a confirmed-disposable sandbox. C1 does not promise to remove it later.
+
+If a write times out, its result expires, or its outcome is ambiguous, the application may already have changed. Do not rerun a write test or its inverse to find out what happened; verify the application's state first. Contact the C1 Support team if C1 failed to return or record the result, not merely because a leftover exists.
+
+## Update or roll back a connector
+
+C1 keeps builds as versions. Each update needs tests and a new human approval before it replaces the active version.
+
+- **Update the scope.** Ask the assistant for the change, such as "Add teams to this connector." Reuse valid credential sets and test the new version before production final validation and approval.
+- **Roll back a version.** Open **Revisions** and review the previously activated version. A Super Administrator approves the rollback. It restores that version's approved write scope, not new operations added by a later version, and does not undo changes already made in the application.
+- **Manage the installation.** See [Manage connectors](/baton/manage-connector). Verify provider-side changes separately when removing or changing a connector.
 
 ## Limitations
 
-- **HTTP APIs reachable over HTTPS on the public internet only.** Databases, LDAP directories, and systems reachable only inside your network aren't supported. Use [SQL authoring](/baton/baton-sql) or a self-hosted connector for those.
-- **No provisioning or custom actions.** Custom connectors sync access data into C1 so you can review it, request against it, and automate on it. They can't grant or revoke access in the application or run custom actions. Pre-built connectors, the configuration-driven options, and connectors built with the Baton SDK can provision access. Use one of those if you need provisioning or actions now, and see [Choose how to connect an application](/baton/connection-options) to compare them.
-- **No interactive OAuth.** OAuth flows that require a person to sign in, such as authorization code, aren't supported because the connector runs unattended. See the [FAQ](#faq) for the methods that are supported.
+- **Public HTTPS APIs only.** Databases, LDAP directories, and private-network APIs are not supported by this authoring flow. Use an appropriate configuration-driven or self-hosted connector instead.
+- **Four write operations.** Grant, revoke, user account creation, and user account deletion are supported. Other operations, such as group creation, credential rotation, and custom actions, are not available for custom connectors.
+- **No interactive OAuth.** Authorization-code flows that require a person to sign in are not supported by this authoring flow. Machine-to-machine authentication methods are listed below.
+- **Bounded test coverage.** Tests sample data; they are not full production syncs or independent audits of provider state.
 
 ## Frequently asked questions about custom connectors
 
@@ -83,24 +136,19 @@ C1 keeps every build as a version. Updating, activating, and rolling back a conn
     - API keys sent as a header or query parameter
     - Bearer tokens
     - HTTP basic authentication
-    - OAuth 2.0 client credentials, including providers that expect the credentials in the request body or a signed JWT assertion
+    - OAuth 2.0 client credentials, including providers that expect credentials in the request body or a signed JWT assertion
     - APIs that issue a token from their own sign-in call
 
-    You enter credentials once in the connector's **Settings**.
+    Enter each credential set in the secure form or **Settings**. Do not paste secrets into chat or connector source.
   </Accordion>
-  <Accordion title="How does it handle paging?">
-    Page-number, offset, cursor, and link-header pagination are supported. The assistant chooses a style based on the API specification, and the test verifies it.
+  <Accordion title="Why did a read test fail when the API works?">
+    A requested resource type may have no data, or the credential may lack permission to read it. Seed representative test data or agree an explicit scope change with the assistant. Do not silently drop requested coverage to turn a failure into a pass. Pagination and response-shape errors are other common causes.
   </Accordion>
-  <Accordion title="Why did my test fail when the API works?">
-    The most common cause is a resource type with no data. Every resource type the connector declares must return at least one record during the test, so an application with users but no groups fails a connector that declares groups. Ask the assistant to drop the empty resource type, or add data to the application.
-
-    The next most common cause is an API credential that can read one resource type but not another. A paging style the connector got wrong is a less common third cause.
+  <Accordion title="Does the assistant see the credentials I enter?">
+    The secure form saves credentials directly to the connector without sending entered values to the AI model. The assistant receives test results and diagnostics; never paste secrets into chat or include them in source files.
   </Accordion>
-  <Accordion title="Does the assistant see my credentials or data?">
-    No. You enter credentials in C1 directly, and they never pass through the conversation. The assistant works from the API specification and the test's summary results.
-  </Accordion>
-  <Accordion title="What does the assistant read from the internet?">
-    Only the application's public API documentation, over HTTPS. The assistant can't send your credentials anywhere and can't call the application itself. Only the test and the connector make calls to the application, and they do so from C1's runtime.
+  <Accordion title="Can I use an external agent?">
+    Yes. See [Author custom connectors with an external agent](/conductorone-api/custom-connectors) for the tool workflow, credential modes, test evidence, and human approval boundaries.
   </Accordion>
   <Accordion title="Is the connector shared with other C1 customers?">
     No. A custom connector belongs to your organization only.
