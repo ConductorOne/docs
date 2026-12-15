@@ -29,8 +29,6 @@ Use an official API specification, representative non-production data, and crede
 
 After the person activates the revision, follow the guide's single verification-sync step and report the result. Do not start duplicate syncs while that result is outstanding.
 
-A trusted client that is authorized to configure connectors can use the connector update API to save `testingConfig` for testing or `config` for production with the corresponding update mask. Supply values outside the conversation, and match configuration keys to the connector's schema. The in-app assistant does not collect those values itself.
-
 ## Resume from the stored credential mode
 
 Call `get_revision_summary` before development testing an existing connector. Its `testCredentialMode` field describes stored credential and acceptance state, not credential validity or activation approval. Older connectors need no migration.
@@ -41,12 +39,12 @@ The table omits the `TEST_CREDENTIAL_MODE_` prefix from enum values.
 | --- | --- |
 | `UNSPECIFIED` | Resolve a missing installation or unavailable state. Do not assume credentials or consent exist. |
 | `TESTING` | Use `credentials: testing` for development reads. Write tests select the stored testing set. |
-| `PRODUCTION_ACCEPTED` | Use production for development reads and tell the person which set is in use. Write tests use the recorded production scope and targets. |
+| `PRODUCTION_ACCEPTED` | Use `credentials: production` for development reads and tell the person which set is in use. Write tests use the recorded production scope and targets. |
 | `PRODUCTION_ACCEPTED_READ_ONLY` | Production read testing is accepted, but write testing is not. Prefer sandbox credentials for writes; a production-only write workflow needs a separate human decision. |
 | `ACCEPTANCE_LAPSED` | Explain that the earlier acceptance no longer applies, then follow `NONE`. |
-| `NONE` | Request sandbox credentials first. If the person chooses production-only development testing, send them to the separate C1 acceptance form. Never infer consent from chat or an old test pass. |
+| `NONE` | Request sandbox credentials first. If the person chooses production-only development testing, send them to the separate C1 acceptance form. |
 
-Saving production credentials is not development-testing consent. A Super Administrator must accept the form's current read-only or write-testing statement from their own login session. The authoring page offers **Review production testing** for this decision. Replacing production credentials or adding or replacing testing credentials invalidates earlier acceptance. Ordinary production final validation does not require this development-testing acceptance.
+Credential saves, chat approval, and earlier test passes do not authorize production development testing. A Super Administrator must accept the form's current read-only or write-testing statement from their own login session. The authoring page offers **Review production testing** for this decision. Replacing production credentials or adding or replacing testing credentials invalidates earlier acceptance. Ordinary production final validation does not require this development-testing acceptance.
 
 Do not store production credentials as testing credentials. Two stored sets, or the same account in both, do not establish that the account is isolated.
 
@@ -108,15 +106,13 @@ Use an email domain you control for disposable accounts and a non-secret profile
 
 Replace the fictional domain and adapt non-secret profile fields to the connector's account schema. Do not supply a real user's password or secret in the profile. With testing credentials the domain is required; production-only testing uses the person's recorded targets and domain. Delete only a newly created account by its returned provider ID. An existing-account result must not become a cleanup target.
 
-<Warning>
-Write tests change the application. Before approval, connector code can send requests its credentials permit beyond the selected test operation or target. Use least-privilege credentials for an isolated non-production account; a named target is not an isolation boundary.
-</Warning>
+Before dispatching, review [credential isolation and write-test risks](/baton/custom-connectors#use-separate-testing-and-production-credentials).
 
 ## Read the exact test result
 
 Capture the returned `testRunId`. If your host provides a completion notification, wait for it rather than polling or dispatching again. Otherwise query `get_test_run_evidence` with `catalogId`, `revisionId`, and `testRunId` until `COMPLETE` or `EXPIRED`, following the guide's bounded wait. `get_run` is for builds, not test evidence.
 
-The returned `context` identifies the test: `testread` uses testing credentials for reads; `preflight` uses production for reads; `testwrite` uses testing credentials for writes; `prodwrite` uses accepted production credentials for writes. An empty context represents a production read test.
+The returned `context` identifies the test: `testread` uses testing credentials for reads; `preflight` (or an empty context) uses production for reads; `testwrite` uses testing credentials for writes; `prodwrite` uses accepted production credentials for writes.
 
 Inspect `writeTest.operations` for each operation's status, reason, selected IDs, `grpcCode`, `errorMessage`, and read-back outcome. Inspect `writeTest.leftBehind` for remaining or uncertain changes and their cleanup state. Short status names below omit the `CONNECTOR_WRITE_TEST_STATUS_` prefix.
 
@@ -127,11 +123,11 @@ Inspect `writeTest.operations` for each operation's status, reason, selected IDs
 | `NOT_TESTED` | Read the reason. The operation was not proved to work, even if the run summary passes. |
 | `FAILED` | Report the actual error code and message; a failed operation blocks activation. |
 
-For example, `TARGET_NOT_READABLE` or `PRECONDITION_NOT_MET` requires investigating the named target, not silently selecting another one. A reported inverse operation is not independent proof of cleanup.
+Reason names here omit the `CONNECTOR_WRITE_TEST_REASON_` prefix. For example, `TARGET_NOT_READABLE` or `PRECONDITION_NOT_MET` requires investigating the named target, not silently selecting another one. A reported inverse operation is not independent proof of cleanup.
 
 ### Verify leftovers and uncertain outcomes
 
-`UNDONE` alone does not verify removal or restoration: check the matching inverse operation and resource type in the original test's evidence. Missing, failed, contradictory, or inconclusive read-back leaves cleanup unverified. A carried leftover without its original evidence remains unknown; another run's inverse is not an answer.
+Leftover state names here omit the `CONNECTOR_WRITE_TEST_LEFT_BEHIND_STATE_` prefix. `UNDONE` alone does not verify removal or restoration: check the matching inverse operation and resource type in the original test's evidence. Missing, failed, contradictory, or inconclusive read-back leaves cleanup unverified. A carried leftover without its original evidence remains unknown; another run's inverse is not an answer.
 
 After reporting each leftover, ask the person or vendor admin to verify it and say what they want done. Discuss keeping or resetting only in a confirmed-disposable sandbox. Do not promise later automatic cleanup.
 
@@ -151,13 +147,13 @@ Once the confirmed scope is complete, call `run_draft_test_sync` for that revisi
 }
 ```
 
-Testing credentials with `finalValidation: true` are rejected. Production final validation is a read test, not proof that production writes work. Require matching revision and installation evidence with `PASS` and a read-review verdict of `accepted` or `owner_judgment_required`. The latter means human judgment is required, not that mechanical checks were waived.
+Testing credentials with `finalValidation: true` are rejected. Production final validation is a read test, not proof that production writes work. Require matching revision and installation evidence with `PASS` and `transportJudgeVerdict` equal to `accepted` or `owner_judgment_required`. `accepted` means the independent read-evidence review accepted the evidence. `owner_judgment_required` means no model review was performed and a person must judge the evidence. Neither verdict waives mechanical checks.
 
 Declared writes also require matching operation evidence with no missing or failed operations. Untested or unconfirmed operations are not proof of success; the human review shows those limits and covers all listed operations.
 
 Use the returned review link for the human handoff. A Super Administrator signs in and reviews the revision in C1. Production-testing acceptance and activation are separate decisions; neither can be completed by an agent tool, personal API key, or service principal. If a review link expires, request a fresh link without using another write test to discover provider state.
 
-For request fields on the published REST approval surfaces, see [Activate revision](/api-reference/connector-authoring-activation/activate-revision) and [Roll back revision](/api-reference/connector-authoring-activation/rollback-revision). Activation and rollback to a write-enabled revision require the person's own login; API credentials alone do not satisfy that requirement.
+The published REST activation schema omits the fields needed for write-declaring revisions; approve those revisions from the C1 review link. Rolling back to a write-enabled revision also requires the person's own login.
 
 ## Worked examples
 
