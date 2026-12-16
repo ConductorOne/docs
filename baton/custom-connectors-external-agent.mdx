@@ -1,0 +1,178 @@
+---
+title: "Author custom connectors with an external agent"
+sidebarTitle: "Custom connector authoring"
+description: "Use C1's authoring tools with separate credential sets, inspect write-test evidence, and hand approval to a signed-in administrator."
+---
+
+{/* Editor Refresh: 2026-12-15 */}
+
+Build and test a custom connector with an external agent, then hand the completed version to a Super Administrator for approval in C1. For the in-app workflow, see [Build a connector with C1AI](/baton/custom-connectors).
+
+The drafting, build, and test workflow uses the connector-authoring tools exposed by [C1 MCP](/product/admin/c1-mcp/connect-as-user). The generated REST reference is not a substitute for that tool workflow. Connect an authorized client and confirm that the authoring tools are available to your account.
+
+<Note>
+This page uses the short tool names from the authoring guide. Your client may display a `c1_connector_authoring_` prefix. Read the tool's current argument schema before calling it. Examples use the JSON field names exposed by the tool schemas, such as `catalogId`, `finalValidation`, and `testCredentialMode`.
+</Note>
+
+## Follow the authoring sequence
+
+Use an official API specification, representative non-production data, and credentials with the permissions needed for the agreed reads and writes. A Super Administrator must complete any production-only testing acceptance and activation from their own signed-in C1 session.
+
+<Steps>
+  <Step title="Read the contract">
+    Call `get_authoring_guide`, then obtain the runtime-compatible declarations with `get_sdk_types`. Follow the tenant-served guide and tool schemas rather than assuming a public example matches every runtime version.
+  </Step>
+  <Step title="Choose the connector">
+    Use `list_authored_catalog_entries`, `list_drafts`, and `get_draft` to resume existing work. Use `create_draft` only for a new connector, not merely to add another resource type.
+  </Step>
+  <Step title="Build a small version">
+    Submit the complete source set as the guide requires, declare capabilities per resource type, and call `build_bundle`. Wait for completion or use `get_run` for the build result. Build success does not prove a successful sync or write.
+  </Step>
+  <Step title="Provision the installation">
+    Call `provision_connector` under an application you are authorized to manage. Have a person save testing credentials in the secure C1 form or **Details** > **Settings**. Never send vendor secrets through the agent conversation or put them in connector source.
+  </Step>
+  <Step title="Run development reads">
+    Use testing credentials and `finalValidation: false` while implementing the agreed scope. Inspect each completed read test before expanding the connector.
+  </Step>
+  <Step title="Test declared writes separately">
+    If the connector declares writes, call `run_draft_write_test` for supported operations, binding any named targets. Read each operation's result and every leftover, not just the run summary.
+  </Step>
+  <Step title="Validate production access">
+    When the full scope is implemented, use production credentials with `finalValidation: true`. A sandbox pass or write-test result does not satisfy this gate.
+  </Step>
+  <Step title="Hand off approval">
+    Complete the deployment steps in the guide and use `mint_approval_token` to obtain the review link. Give it to a Super Administrator; do not redeem it yourself.
+  </Step>
+</Steps>
+
+After the person activates the revision, follow the guide's single verification-sync step and report the result. Do not start duplicate syncs while that result is outstanding.
+
+## Resume from the stored credential mode
+
+Call `get_revision_summary` before development testing an existing connector. Its `testCredentialMode` field describes stored credential and acceptance state, not credential validity or activation approval. Older connectors need no migration.
+
+The table omits the `TEST_CREDENTIAL_MODE_` prefix from enum values.
+
+| Mode | Next action |
+| --- | --- |
+| `UNSPECIFIED` | Resolve a missing installation or unavailable state. Do not assume credentials or consent exist. |
+| `TESTING` | Use `credentials: testing` for development reads. Write tests select the stored testing set. |
+| `PRODUCTION_ACCEPTED` | Use `credentials: production` for development reads and tell the person which set is in use. Write tests use the recorded production scope and targets. |
+| `PRODUCTION_ACCEPTED_READ_ONLY` | Production read testing is accepted, but write testing is not. Prefer sandbox credentials for writes; a production-only write workflow needs a separate human decision. |
+| `ACCEPTANCE_LAPSED` | Explain that the earlier acceptance no longer applies, then follow `NONE`. |
+| `NONE` | Request sandbox credentials first. If the person chooses production-only development testing, send them to the separate C1 acceptance form. |
+
+Credential saves, chat approval, and earlier test passes do not authorize production development testing. The person must accept the separate form from their own login session; see [Test with production only when necessary](/baton/custom-connectors#test-with-production-only-when-necessary). Changing either credential set invalidates earlier acceptance, which can move the connector to `ACCEPTANCE_LAPSED`.
+
+Do not store production credentials as testing credentials. See [Use separate testing and production credentials](/baton/custom-connectors#use-separate-testing-and-production-credentials) for why two stored sets don't establish isolation.
+
+## Run development read tests
+
+Call `run_draft_test_sync` with the IDs returned by the authoring tools and an explicit credential selector. Replace the placeholders below; do not invent IDs or copy IDs from a different installation.
+
+```json
+{
+  "catalogId": "<catalog-id>",
+  "draftId": "<draft-id>",
+  "revisionId": "<revision-id>",
+  "credentials": "testing",
+  "finalValidation": false
+}
+```
+
+Omitting `credentials` selects production, so do not rely on the default for sandbox development. Missing production credentials during testing-only development do not mean the testing set failed. Reuse valid saved sets and request only the set whose requirements changed.
+
+Read tests may be rerun after diagnosing a failure. This does not authorize repeating an uncertain write test.
+
+## Test declared writes
+
+`run_draft_write_test` supports `grant`, `revoke`, `create_account`, and `delete_account` when implemented and declared by the revision. Account creation and deletion apply to user resource types, not groups. A read test does not exercise these operations.
+
+C1 selects stored testing credentials first. Without them, a write test requires valid human production-write acceptance. There is no write-test credential selector, and read-only acceptance cannot authorize writes.
+
+For a grant/revoke pair, bind a safe nonmember and an editable throwaway group on a shared or uncertain site. Let C1 select targets only in a confirmed-disposable sandbox.
+
+```json
+{
+  "catalogId": "<catalog-id>",
+  "draftId": "<draft-id>",
+  "revisionId": "<revision-id>",
+  "operations": ["grant", "revoke"],
+  "requiredUserId": "<provider-user-id>",
+  "entitlementResourceId": "<provider-group-id>"
+}
+```
+
+Use the provider's user and resource IDs, not C1 links, display names, or C1 object IDs. If an entitlement is named, also pass `requiredEntitlementIds` with the exact connector-emitted entitlement IDs and their `entitlementResourceId`. Named constraints are binding; do not substitute another target after a refusal.
+
+### Test account creation and deletion
+
+Use an email domain you control for disposable accounts and a non-secret profile:
+
+```json
+{
+  "catalogId": "<catalog-id>",
+  "draftId": "<draft-id>",
+  "revisionId": "<revision-id>",
+  "operations": ["create_account", "delete_account"],
+  "testAccount": {
+    "emailDomain": "lab.example",
+    "profile": {"name": "Disposable Test User"}
+  }
+}
+```
+
+Replace the fictional domain and adapt non-secret profile fields to the connector's account schema. Do not supply a real user's password or secret in the profile. With testing credentials the domain is required; production-only testing uses the person's recorded targets and domain. Delete only a newly created account by its returned provider ID. An existing-account result must not become a cleanup target.
+
+Before dispatching, review [credential isolation and write-test risks](/baton/custom-connectors#use-separate-testing-and-production-credentials).
+
+## Read the exact test result
+
+Capture the returned `testRunId`. If your host provides a completion notification, wait for it rather than polling or dispatching again. Otherwise query `get_test_run_evidence` with `catalogId`, `revisionId`, and `testRunId` until `COMPLETE` or `EXPIRED`, following the guide's bounded wait. `get_run` is for builds, not test evidence.
+
+The returned `context` identifies the test: `testread` uses testing credentials for reads; `preflight` (or an empty context) uses production for reads; `testwrite` uses testing credentials for writes; `prodwrite` uses accepted production credentials for writes.
+
+Inspect `writeTest.operations` for each operation's status, reason, selected IDs, `grpcCode`, `errorMessage`, and read-back outcome. Inspect `writeTest.leftBehind` for remaining or uncertain changes and their cleanup state. Short status names below omit the `CONNECTOR_WRITE_TEST_STATUS_` prefix.
+
+| Status | Meaning |
+| --- | --- |
+| `CONFIRMED_BY_CONNECTOR` | Success and read-back were reported by the connector, not independently verified by C1. |
+| `ACCEPTED_NOT_CONFIRMED` | The connector reported success, but read-back did not establish it or the answer was asynchronous. |
+| `NOT_TESTED` | Read the reason. The operation was not proved to work, even if the run summary passes. |
+| `FAILED` | Report the actual error code and message; a failed operation blocks activation. |
+
+For how people read these results in C1, see [Review write-test results](/baton/custom-connectors#review-write-test-results).
+
+Reason names here omit the `CONNECTOR_WRITE_TEST_REASON_` prefix. For example, `TARGET_NOT_READABLE` or `PRECONDITION_NOT_MET` requires investigating the named target, not silently selecting another one. A reported inverse operation is not independent proof of cleanup.
+
+### Verify leftovers and uncertain outcomes
+
+Leftover state names here omit the `CONNECTOR_WRITE_TEST_LEFT_BEHIND_STATE_` prefix. `UNDONE` alone does not verify cleanup: find the matching inverse operation and resource type in the original test's evidence, and check its read-back. A carried leftover without its original evidence remains unknown.
+
+Report each leftover and its state to the person, then follow [Verify leftovers and uncertain outcomes](/baton/custom-connectors#verify-leftovers-and-uncertain-outcomes). Do not rerun a write test or its inverse to resolve an ambiguous result, and do not promise automatic cleanup.
+
+## Validate production and hand off approval
+
+Once the confirmed scope is complete, call `run_draft_test_sync` for that revision with production credentials and final validation enabled:
+
+```json
+{
+  "catalogId": "<catalog-id>",
+  "draftId": "<draft-id>",
+  "revisionId": "<revision-id>",
+  "credentials": "production",
+  "finalValidation": true
+}
+```
+
+Testing credentials with `finalValidation: true` are rejected. Production final validation is a read test, not proof that production writes work. Require matching revision and installation evidence with `PASS` and `transportJudgeVerdict` equal to `accepted` or `owner_judgment_required`. `accepted` means the independent read-evidence review accepted the evidence. `owner_judgment_required` means no model review was performed and a person must judge the evidence. Neither verdict waives mechanical checks.
+
+Declared writes also require matching operation evidence with no missing or failed operations. Untested or unconfirmed operations are not proof of success; the human review shows those limits and covers all listed operations.
+
+Use the returned review link for the human handoff. A Super Administrator signs in and reviews the revision in C1. Production-testing acceptance and activation are separate decisions; neither can be completed by an agent tool, personal API key, or service principal. If a review link expires, request a fresh link without using another write test to discover provider state.
+
+The published REST activation schema omits the fields needed for write-declaring revisions; approve those revisions from the C1 review link. Rolling back to a write-enabled revision also requires the person's own login.
+
+## Worked examples
+
+Use the public [group membership](https://github.com/ConductorOne/connector-authoring/tree/main/examples/http-membership) and [account lifecycle](https://github.com/ConductorOne/connector-authoring/tree/main/examples/http-accounts) examples alongside the runtime-compatible declarations returned for your tenant. Their local checks do not establish a hosted build or live-provider test for your application.
