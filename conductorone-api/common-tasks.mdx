@@ -4,11 +4,17 @@ description: "Worked examples for API tasks that require more than one call, cha
 sidebarTitle: "Common tasks"
 ---
 
-The [Endpoints reference](/api-reference) documents every C1 API endpoint individually. Some real-world tasks require chaining two or more of those endpoints together — for example, looking up an object's ID before you can act on it, or triggering a job and then checking its result. This page walks through those multi-step tasks.
+{/* Editor Refresh: 2026-12-16 */}
 
-For single-endpoint tasks (creating an object, fetching a record by ID, and so on), go directly to the [Endpoints reference](/api-reference) — most single calls are self-explanatory there.
+Use this page when a task takes more than one API call, such as looking up an object's ID before you can act on it, or starting a job and then checking its result. Each section shows the calls in order and how to carry IDs from one response into the next request.
 
-The examples use `${PLACEHOLDER}` values, such as `${TENANT}` and `${ACCESS_TOKEN}`. Replace each one with your own value. In request bodies, replace the placeholder in the JSON itself, because shell variables aren't expanded inside single quotes.
+For single-endpoint tasks, such as creating an object or fetching a record by ID, go to the [Endpoints reference](/api-reference), which documents every C1 API endpoint individually.
+
+The examples use `${PLACEHOLDER}` values. Replace each one with your own value:
+
+- `${TENANT}` is your C1 tenant's domain, for example `example.conductor.one` on the default instance or `example.c1eu.ai` on the EU data residency instance. See [Create a C1 tenant](/product/how-to/qs-set-up-c1) for how the two differ.
+- `${ACCESS_TOKEN}` is a bearer token from the flow described in [Authenticate](/conductorone-api/authenticate).
+- In request bodies, replace the placeholder in the JSON itself, because shell variables aren't expanded inside single quotes.
 
 ## Add an entitlement to an access profile
 
@@ -24,6 +30,8 @@ curl -X GET "https://${TENANT}/api/v1/catalogs" \
 ```
 </Step>
 <Step title="Add the entitlement to that catalog">
+Send the entitlement's app ID and ID to the catalog's `requestable_entries` endpoint.
+
 ```bash curl
 curl -X POST "https://${TENANT}/api/v1/catalogs/${CATALOG_ID}/requestable_entries" \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
@@ -40,12 +48,16 @@ Set `createRequests` to `true` if you want C1 to automatically create access req
 </Step>
 </Steps>
 
+The entitlement is now part of the access profile.
+
 ## Check how many users have completed provisioning for an access profile
 
-There's no single "provisioning status" endpoint. Instead, find the entitlement(s) backing the access profile, then count tasks against them.
+There's no single "provisioning status" endpoint. Instead, find the entitlements backing the access profile, then count tasks against them.
 
 <Steps>
-<Step title="Find the entitlement(s) backing the access profile">
+<Step title="Find the entitlements backing the access profile">
+List the entitlements in the access profile's catalog, using the catalog ID from the first section.
+
 ```bash curl
 curl -X GET "https://${TENANT}/api/v1/catalogs/${CATALOG_ID}/requestable_entitlements" \
   -H "Authorization: Bearer ${ACCESS_TOKEN}"
@@ -65,24 +77,31 @@ curl -X POST "https://${TENANT}/api/v1/search/tasks" \
   }'
 ```
 
-Compare `taskStates: ["TASK_STATE_OPEN"]` (still provisioning) against `taskStates: ["TASK_STATE_CLOSED"]` (done) counts to get an "x of y" figure. Request a small `pageSize` (10 or fewer) — each task record is large.
+Compare `taskStates: ["TASK_STATE_OPEN"]` (still provisioning) against `taskStates: ["TASK_STATE_CLOSED"]` (done) counts to get an "x of y" figure. The response doesn't include a total count, so count the items in `list` and follow `nextPageToken` until it's empty. Request a small `pageSize` (10 or fewer) — each task record is large.
 
 A closed task isn't necessarily a successfully provisioned one — it can also be denied, errored, cancelled, or timed out. To count only successful grants, add `"grantOutcomes": ["GRANT_OUTCOME_GRANTED"]` to the request alongside `taskStates: ["TASK_STATE_CLOSED"]`.
 </Step>
 </Steps>
 
+The open and closed counts show how many grants are still in progress and how many have finished.
+
 ## Set an entitlement's risk level
 
+To set an entitlement's risk level, find the risk level value (or create it if it doesn't exist), then attach its ID to the entitlement.
+
 <Steps>
-<Step title="Find or create the risk level value">
-Risk levels are a shared, tenant-wide list of values. List them first and check whether the one you want already exists.
+<Step title="Check whether the risk level exists">
+Risk levels are a shared, tenant-wide list of values. List them and check whether the one you want already exists.
 
 ```bash curl
 curl -X GET "https://${TENANT}/api/v1/attributes/risk_levels" \
   -H "Authorization: Bearer ${ACCESS_TOKEN}"
 ```
 
-Each item in `list` has an `id` and a `value` (such as `High`). If yours is there, save its `id` and skip to the next step. Otherwise, create it:
+Each item in `list` has an `id` and a `value` (such as `High`). If yours is there, save its `id` and skip to the last step.
+</Step>
+<Step title="Create the risk level">
+**Optional.** If the risk level doesn't exist yet, create it. Skip this step if it does.
 
 ```bash curl
 curl -X POST "https://${TENANT}/api/v1/attributes/risk_levels" \
@@ -107,6 +126,8 @@ curl -X POST "https://${TENANT}/api/v1/apps/${APP_ID}/entitlements/${ENTITLEMENT
 ```
 </Step>
 </Steps>
+
+The entitlement now carries the risk level you set.
 
 ## Extend or remove a grant's expiration date
 
@@ -137,12 +158,16 @@ To remove the expiration entirely (make the grant permanent), use the equivalent
 </Step>
 </Steps>
 
+The grant now expires on the date you set, or no longer expires if you removed the duration.
+
 ## Trigger a workflow automation via the API and confirm it ran
 
 Executing an automation and checking its result are two separate calls — the execute call only returns an execution ID, not a result.
 
 <Steps>
 <Step title="Execute the automation">
+Start an on-demand execution. The request body can be empty.
+
 ```bash curl
 curl -X POST "https://${TENANT}/api/v1/automations/${AUTOMATION_ID}/execute" \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
@@ -153,6 +178,8 @@ curl -X POST "https://${TENANT}/api/v1/automations/${AUTOMATION_ID}/execute" \
 The response contains an `executionId`.
 </Step>
 <Step title="Check the execution's status">
+Fetch the execution using the `executionId` from the previous step.
+
 ```bash curl
 curl -X GET "https://${TENANT}/api/v1/automation_executions/${EXECUTION_ID}" \
   -H "Authorization: Bearer ${ACCESS_TOKEN}"
@@ -170,6 +197,8 @@ The execution's status is in `automationExecution.state` in the response. States
 | `AUTOMATION_EXECUTION_STATE_PAUSED_BY_CIRCUIT_BREAKER` | The automation's circuit breaker tripped (it hit its rate cap) and paused this execution. See below. |
 </Step>
 </Steps>
+
+When `automationExecution.state` is `AUTOMATION_EXECUTION_STATE_DONE`, the automation ran to completion.
 
 ### Unblock executions paused by the circuit breaker
 
