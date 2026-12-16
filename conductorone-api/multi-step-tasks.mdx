@@ -16,6 +16,42 @@ The examples use `${PLACEHOLDER}` values. Replace each one with your own value:
 - `${ACCESS_TOKEN}` is a bearer token from the flow described in [Authenticate](/conductorone-api/authenticate).
 - In request bodies, replace the placeholder in the JSON itself, because shell variables aren't expanded inside single quotes.
 
+## How to chain C1 API calls
+
+Most multi-step tasks follow the same few patterns. If your task isn't covered in the sections below, use this method and these patterns to build the chain yourself.
+
+### Work backwards from the action
+
+Start with the call that does what you want, then trace each ID it needs back to the endpoint that returns it. For example, to change when a grant expires:
+
+<Steps>
+<Step title="Find the action endpoint">
+Locate the call that makes the change in the [Endpoints reference](/api-reference). Here, it's `POST /api/v1/apps/{app_id}/entitlements/{app_entitlement_id}/users/{app_user_id}/update-grant-duration`.
+</Step>
+<Step title="List the IDs it needs">
+Read the path parameters and required request fields. This call needs an app ID, an entitlement ID, and an app user ID.
+</Step>
+<Step title="Find where each ID comes from">
+You usually already have the app and entitlement IDs. The app user ID comes from `POST /api/v1/search/app_users`.
+</Step>
+<Step title="Run the calls in dependency order">
+Search for the app user first, then update the grant.
+</Step>
+</Steps>
+
+The chain is two calls: look up the app user, then update the grant. The [Extend or remove a grant's expiration date](#extend-or-remove-a-grants-expiration-date) section shows it in full.
+
+### Patterns that apply across endpoints
+
+- **Read IDs from inside the response.** Responses often wrap the object you want. A catalog's ID is at `requestCatalog.id` inside each item of `list`, an automation execution's state is at `automationExecution.state`, and a newly created risk level's ID is at `value.id`. Check the response in the Endpoints reference for the exact path before you reference a field.
+- **Use search endpoints to filter.** Many `GET` list endpoints, such as `/api/v1/catalogs` and `/api/v1/attributes/risk_levels`, only page through results. To filter, use a `POST /api/v1/search/...` endpoint, which accepts fields such as `appId`, `appEntitlementIds`, and `taskStates`.
+- **Page through results.** List and search responses return a `nextPageToken`. Pass it back as `pageToken` in a search request body, or `page_token` in a list request's query string, until it comes back empty. See [Pagination](/conductorone-api/pagination).
+- **Skip a lookup with `expandMask`.** Many requests, including task search and app user search, accept an `expandMask` that lists related objects to return in the response's `expanded` array, which can replace a separate lookup call. Each endpoint has its own valid paths, and `"*"` returns all of them. For example, `"expandMask": { "paths": ["app_id"] }` on an app user search returns each user's app.
+- **Poll for slow operations.** Calls that start work, such as executing an automation, return an ID instead of a result. Fetch the result from a separate endpoint using that ID.
+- **Use full enum values and field masks.** Enum values are full strings, such as `TASK_STATE_OPEN`, never `OPEN`. Update calls take an `updateMask` that limits the change to the fields you list.
+
+If the Endpoints reference doesn't say whether an operation supports what you need, contact the C1 Support team.
+
 ## Add an entitlement to an access profile
 
 An access profile is a named bundle of requestable entitlements — in the API, this is a **request catalog**. To add an entitlement to one, you need the catalog's ID first.
