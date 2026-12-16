@@ -8,10 +8,6 @@ The [Endpoints reference](/api-reference) documents every C1 API endpoint indivi
 
 For single-endpoint tasks (creating an object, fetching a record by ID, and so on), go directly to the [Endpoints reference](/api-reference) — most single calls are self-explanatory there.
 
-<Warning>
-One step below is marked **Needs verification**. It's our best reconstruction of the correct call sequence from the API reference, but hasn't been confirmed against a live tenant. Confirm it with an engineer before publishing.
-</Warning>
-
 ## Add an entitlement to an access profile
 
 An access profile is a named bundle of requestable entitlements — in the API, this is a **request catalog**. To add an entitlement to one, you need the catalog's ID first.
@@ -153,12 +149,22 @@ curl -X GET "https://${TENANT}/api/v1/automation_executions/${EXECUTION_ID}" \
   -H "Authorization: Bearer ${ACCESS_TOKEN}"
 ```
 
-Check the `state` field on the returned execution object. `DONE` is the successful terminal state; `ERROR` and `TERMINATE` are failed terminal states. `PENDING`, `CREATING`, `GET_STEP`, `PROCESS_STEP`, and `COMPLETE_STEP` mean it's still running. `WAITING` and `PAUSED_BY_CIRCUIT_BREAKER` mean it's stalled and needs attention — poll or use `resolve_paused`/`clear` on the automation to unblock it.
+The execution's status is in `automationExecution.state` in the response. States are returned as full enum strings:
+
+| State | Meaning |
+|---|---|
+| `AUTOMATION_EXECUTION_STATE_DONE` | Finished successfully. |
+| `AUTOMATION_EXECUTION_STATE_ERROR` | Failed. |
+| `AUTOMATION_EXECUTION_STATE_TERMINATE` | Ended without completing. |
+| `AUTOMATION_EXECUTION_STATE_PENDING`<br />`AUTOMATION_EXECUTION_STATE_CREATING`<br />`AUTOMATION_EXECUTION_STATE_GET_STEP`<br />`AUTOMATION_EXECUTION_STATE_PROCESS_STEP`<br />`AUTOMATION_EXECUTION_STATE_COMPLETE_STEP` | Still running. Poll again. |
+| `AUTOMATION_EXECUTION_STATE_WAITING` | Not finished yet. Keep polling. |
+| `AUTOMATION_EXECUTION_STATE_PAUSED_BY_CIRCUIT_BREAKER` | The automation's circuit breaker tripped (it hit its rate cap) and paused this execution. See below. |
 </Step>
 </Steps>
 
-## Add a service principal as an app owner
+### Unblock executions paused by the circuit breaker
 
-<Warning>
-**Needs verification:** the reference documentation for `POST /api/v1/apps/{app_id}/owners/{user_id}` does not state whether `user_id` accepts a service principal's ID, or whether app ownership is restricted to human users via the API. Confirm with an engineer before documenting this as supported — if it isn't, this section should instead document the limitation.
-</Warning>
+Two calls handle a tripped circuit breaker, and they do different things:
+
+- `POST /api/v1/automations/${AUTOMATION_ID}/circuit_breaker/resolve_paused` decides what happens to the executions that are already paused. Set `decision` to `PAUSED_EXECUTION_DECISION_RUN` to run them or `PAUSED_EXECUTION_DECISION_CANCEL` to cancel them. You can add an optional `reason`.
+- `POST /api/v1/automations/${AUTOMATION_ID}/circuit_breaker/clear` re-enables the automation so future events flow normally. It doesn't affect executions that are already paused, so call `resolve_paused` for those.
