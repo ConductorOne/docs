@@ -4,7 +4,7 @@ og:title: "Findings"
 og:description: "Detect and act on the things you care about in your organization's access data, from unowned service accounts to exposed credentials."
 description: "Detect and act on the things you care about in your organization's access data, from unowned service accounts to exposed credentials."
 ---
-{/* Editor Refresh: 2026-08-13 */}
+{/* Editor Refresh: 2026-10-05 */}
 
 <Warning>
 **Early access.** This feature is in early access, which means it's undergoing ongoing testing and development while we gather feedback, validate functionality, and improve outputs. 
@@ -12,7 +12,7 @@ description: "Detect and act on the things you care about in your organization's
 
 Stop hunting for risk by hand. Point C1 at the conditions you care about — unowned service accounts, exposed credentials, misclassified identities, and more. These are surfaced as findings when they occur. Rules let you triage, escalate, or resolve findings automatically. C1 checks for these conditions every time a connector syncs, and reports back the moment it detects a match.
 
-Navigate to **Identity security** > **Findings** to get started.
+Navigate to **Security** > **Findings** to get started.
 
 ## Turn on finding types
 
@@ -59,6 +59,16 @@ The following finding types are available today. Types marked **On by default** 
 | Credentials | Decoy publicly exposed | A planted [decoy credential](/product/admin/decoys) was found published publicly. | On by default |
 | Credentials | Expiring credential | ConductorOne's own service principal credentials that are within 30 days of expiring, or have already expired. | Off |
 | Configuration | Anomaly detection disabled | Connectors running with sync anomaly detection turned off. | On by default |
+| Configuration | Connector sync failing | A connector with two consecutive failed full syncs. Auto-resolves on the next successful sync. | On by default |
+| Configuration | Shadow app | A [discovered shadow app](/product/admin/shadow-apps) that hasn't been authorized or ignored yet. | On by default |
+
+<Note>
+**Access conflict** findings aren't in the catalog above because you don't turn them on from the settings menu. They're created by your [conflict monitors](/product/admin/access-conflicts) each time a monitor syncs and detects conflicting access. You can triage them from **Findings** like any other finding, filter the list by the **Access conflict** type, and match them in transformation and routing rules. A monitor's **Findings** tab shows the findings for just that monitor. See [Manage findings](/product/admin/access-conflicts#manage-findings).
+</Note>
+
+<Note>
+Application Administrators can view and search every Shadow app finding across the whole tenant, not just the ones tied to apps they own — unlike most other finding types, which an Application Administrator only sees for apps or connectors they own.
+</Note>
 
 ## Work with a finding
 
@@ -66,13 +76,27 @@ Click a finding from the **Overview** or **All findings** tab to open its detail
 
 - **Evidence** — why C1 flagged this finding, including any confidence score.
 - **Activity** — an audit trail of everything that's happened to the finding, including when it was created, when routing rules evaluated against it, and any evidence updates.
+- **Assignee** — the person responsible for triaging the finding. Appears as its own column and filter on the findings list, and as a detail field on the finding itself.
+
+<Note>
+The Assignee field was named "Owner" until September 2026. If you consume the Finding object via API or webhook, `computed_owner`/`assigned_owner` are deprecated and no longer populated — use `assignee_identity_user_id` going forward. If you consume the audit log or feed it to a SIEM, the finding event previously logged as `OWNER_CHANGED` (with `old_owner`/`new_owner` keys) is now `ASSIGNEE_CHANGED` (with `old_assignee`/`new_assignee` keys); only newly emitted events use the new name, and historical rows are unaffected.
+</Note>
 
 From the detail view, you can take one of the following actions on a finding:
 
-- **Accept risk** — formally acknowledge the finding as a known risk. Requires a justification and an expiration date. The finding reopens automatically when the acceptance period ends.
+- **Accept risk** — formally acknowledge the finding as a known risk. Requires a justification and a duration. In the **Accept for** field, choose 30 days, 90 days, 180 days, 1 year, or a custom date. The finding reopens automatically when the acceptance period ends. Choose **No expiry** to keep the finding accepted until someone reopens it.
 - **Suppress** — permanently hide the finding from the default view and exclude it from posture scores. Requires a reason.
 - **Snooze** — temporarily hide the finding. Requires a duration (1, 7, 30, or 90 days, or a custom date) and a reason. The finding automatically returns to open status when the snooze period ends.
 - **Remediate** — resolve and close the finding. This action only appears for finding types that support it. Its label also varies by finding type — for example, a service account misclassification finding offers **Confirm human** and **Mark as service** instead of a generic remediate button.
+- **Remediate with AI** — opens C1AI with the finding's details already filled in, so you can get step-by-step help fixing it. Trigger **Remediate with AI** from the finding's row menu or the bottom of the finding details drawer.
+
+### View an application's findings
+
+An application's details page has a **Findings** tab that lists the app's open and in-progress findings, with each finding's target and assignee. Filter the list by severity, type, or assignee.
+
+<Note>
+The **Findings** tab appears only for roles that can view findings. See [User roles](/product/admin/user-roles) for which roles have access.
+</Note>
 
 ### Act on multiple findings at once
 
@@ -87,7 +111,7 @@ Transformation rules reshape a finding's data — for example, escalating its se
 Go to **Findings** > **Transformation rules** to create or manage rules of this type. Each rule has:
 
 - **A match condition** — narrow the rule to a specific app, finding type, or a [CEL expression](/product/admin/expressions) referencing `finding.severity`, `finding.state`, `finding.risk_score`, or `finding.annotations`. Leave everything unset to match every finding.
-- **One or more transforms** — set severity, add annotations, or remove annotations.
+- **One or more transforms** — set severity, add annotations, remove annotations, or set assignee (assign every matching finding to a specific person as it arrives; a person's own manual assignment on a finding always overrides a later rule).
 
 For example, to flag every finding on a sensitive app as more urgent, create a rule matching `finding.app_id == "<app-id>"` that sets severity to Critical. A routing rule can then match on that Critical severity and escalate automatically.
 
@@ -114,10 +138,12 @@ Transformation rules and routing rules order in opposite directions, and mixing 
 - **Transformation rules apply cumulatively** — every matching rule runs, and later rules override earlier ones. Put your general, default-setting rules early and your specific overrides later.
 - **Routing rules stop at the first match** — only one rule ever runs. Put your specific, narrow rules early and your general, catch-all rules last. A broad rule placed too early will catch findings a later, more specific rule was meant to handle.
 
+To change a rule's position, drag it by its handle in the **Order** column on the **Routing rules** or **Transformation rules** tab. To use the keyboard instead, focus the handle and press the up or down arrow key to move one step, or Home or End to move to the top or bottom. The new order saves when you drop the rule. You can't reorder while a search is active, or without permission to update rules.
+
 A few other tips for keeping a rule set maintainable:
 
 - Test a routing rule's match condition with the **No action** action first, which matches the finding without changing its state. Confirm it's catching the right findings before wiring up Suppress, Snooze, or a dispatcher.
-- Leave gaps between **Order** values (10, 20, 30 instead of 1, 2, 3) so you can insert a new rule later without renumbering the rest.
+- Reordering by drag renumbers your rules 1, 2, 3, and so on, so gaps between **Order** values don't last. Drag a new rule into place instead of planning numbers ahead.
 - If you want a default outcome for anything your specific rules don't catch, add a broad rule with no match condition (**Match all**) at the end of your routing rules.
 
 ## Example: catch and escalate decoy credential use
@@ -156,7 +182,7 @@ Set **Action** to **No action**, so the finding stays open for review.
 Add a **Trigger automation** dispatcher to notify your security team immediately.
 </Step>
 <Step>
-Set this rule's **Order** so it runs before any broad catch-all routing rules. A general rule like "suppress low severity findings" could otherwise match first and prevent this one from running.
+Move this rule above any broad catch-all routing rules so it runs first. A general rule like "suppress low severity findings" could otherwise match first and prevent this one from running.
 </Step>
 </Steps>
 

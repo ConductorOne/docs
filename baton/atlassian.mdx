@@ -8,25 +8,62 @@ sidebarTitle: "Atlassian"
 
 ## Capabilities
 
-| Resource | Sync | Provision |
-| :--- | :--- | :--- |
-| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Workspaces | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
-| API Tokens | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Resource | Sync | Provision | Delete |
+| :--- | :--- | :--- | :--- |
+| Organization | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |  |
+| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Workspaces | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| API Tokens | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |  |
 
 This connector can provision roles in Atlassian workspaces. Depending on your Atlassian implementation, not all roles may be available for all workspaces, and some roles can be only configured if the user meets certain requirements. The Atlassian connector is unable to predict whether a role will be available to a user before the role is requested, but the connector will show an error if a requested role cannot be provisioned.
 
+The connector can also add and remove users from Atlassian groups. Group membership provisioning uses the organization API key and does not require the extra endpoint access described below. Groups synced from an identity provider (SCIM) cannot be modified this way; manage those in the identity provider instead.
+
 The Atlassian connector supports [automatic account provisioning](/product/admin/account-provisioning) via SCIM API. New users are created in the directory without passwords. If a managed Atlassian account already exists for the specified email address, the user will be linked to that existing account.
+
+The connector also supports account deprovisioning. When C1 deprovisions a user, the connector deletes their Atlassian account, which removes their access to every Atlassian product in the organization. Atlassian keeps the account deactivated for a 14-day grace period before the deletion is permanent. Deprovisioning only works for managed accounts (accounts on a domain your organization has verified) and uses the organization API key.
+
+During the 14-day grace period, the deleted account stays on the app's **Accounts** tab in C1 with the status **For Deletion**; it is not removed until Atlassian finishes the deletion. Atlassian can take several minutes to report the new status, so the first syncs after a successful deprovision may still show the account as active.
+
+If you deprovision an account that is not managed by your organization, Atlassian rejects the request with `403 Forbidden: Caller must be a verified org admin of targeted account or be the targeted account`, and C1 falls back to manual deprovisioning.
+
+### Account status
+
+C1 sets each account's status from the status Atlassian reports for the user in your organization:
+
+| Atlassian status | Meaning | C1 status |
+| :--- | :--- | :--- |
+| `active` | Account and organization membership are both active | Enabled |
+| `suspended` | Access to the organization's apps is suspended | Disabled |
+| `not_invited` | Account has no membership in the organization | Disabled |
+| `deactivated` | Account is deactivated | Disabled |
+| `for_deletion` | Account is scheduled for deletion and can still be restored | Disabled |
+
+If Atlassian reports any other status, C1 marks the account Enabled only when both the account and the membership are active, Disabled when either one is inactive, closed, suspended or missing a membership, and leaves the status unspecified when it can't tell.
 
 ### Connector actions
 
-Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.
+Connector actions are custom capabilities that extend C1 automations with app-specific operations.
+
+| Automation step | Actions offered | How the target is selected |
+|-----------------|-----------------|----------------------------|
+| Account lifecycle action | `enable_user`, `disable_user`, `activate_user`, `deactivate_user` | The step's own target-account selector — either the account in context or a specific account. C1 resolves `user_id` from that account. |
 
 | Action name | Additional fields | Description |
 |-------------|-------------------|-------------|
-| enable_user | `user_id` (string, required) | Restore an Atlassian user's access to the organization |
-| disable_user     | `user_id` (string, required) | Suspend an Atlassian user's access to the organization |
+| enable_user | `user_id` (string, required) | Restore an Atlassian user's access in every directory of the organization |
+| disable_user     | `user_id` (string, required) | Suspend an Atlassian user's access in every directory of the organization |
+| activate_user | `user_id` (string, required) | Reactivate a deactivated Atlassian account |
+| deactivate_user | `user_id` (string, required) | Deactivate a managed Atlassian account across all organizations |
+
+`disable_user` and `enable_user` suspend and restore access to this organization only, in every directory of the organization the user belongs to. `deactivate_user` and `activate_user` act on the whole Atlassian account, blocking or restoring access to every Atlassian app in any organization. They only work for managed accounts (accounts on a domain your organization has verified). For accounts provisioned from an identity provider, including accounts this connector creates through SCIM account provisioning, Atlassian requires deactivating them in the identity provider. For those accounts, use `disable_user` and `enable_user` instead.
+
+While a user is suspended, Atlassian doesn't bill for them. Restoring gives back the roles and group memberships they had before. Because `enable_user` restores access in every directory, it also lifts a suspension an admin applied to just one directory. If Atlassian rejects the action in some directories, the action fails and the error names each of those directories; it's safe to run it again. Both actions need the **API key without scopes** described below, because Atlassian doesn't offer scopes for them.
+
+The two pairs are independent: `activate_user` does not lift an organization suspension, and `enable_user` does not reactivate a deactivated account. To fully restore a user who may be either or both, run `activate_user` and then `enable_user`. A user restored with only `activate_user` while still suspended, or with only `enable_user` while still deactivated, can show as enabled in C1 until the next sync but still has no access.
+
+Neither pair restores an account pending deletion (`for_deletion`): `activate_user` fails with a 409. To keep that account, cancel its deletion in Atlassian within the 14-day grace period.
 
 ## Gather Atlassian credentials
 
@@ -102,7 +139,7 @@ If you want to provision workspace roles with the connector, you must raise an A
     </Step>
     <Step>
     In the **Summarize your issue** box, enter:
-	I need access to three Atlassian Administration Cloud API endpoints. The documentation states that access should be requested from the support team.
+	I need access to two Atlassian Administration Cloud API endpoints. The documentation states that access should be requested from the support team.
     </Step>
     <Step>
     From the **What is the impact to your business?** drop-down, select **Level 3**.
@@ -114,7 +151,6 @@ If you want to provision workspace roles with the connector, you must raise an A
     I need access to the following endpoints of the Atlassian Administration Cloud API:
     * Grant User Access: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-directory/\#api-v1-orgs-orgid-users-userid-roles-assign-post
     * Revoke User Access: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-directory/\#api-v1-orgs-orgid-users-userid-roles-revoke-post
-    * Invite User to Org: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-directory/\#api-v1-orgs-orgid-users-invite-post
     I'm working with an API client and I need to be able to use these endpoints on my Atlassian organization.
     My organization ID is: <ATLASSIAN_ORGANIZATION_ID>
     Thanks in advance for your help!
@@ -125,7 +161,7 @@ If you want to provision workspace roles with the connector, you must raise an A
     </Step>
 </Steps>
 
-**Done.** Next, move on to the connector configuration instructions.
+**That's it!** Next, move on to the connector configuration instructions.
 
 ## Configure the Atlassian connector
 
@@ -142,24 +178,26 @@ If you want to provision workspace roles with the connector, you must raise an A
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **Atlassian** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new Atlassian connector:
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     Find the **Settings** area of the page and click **Edit**.
@@ -181,7 +219,7 @@ If you want to provision workspace roles with the connector, you must raise an A
     </Step>
 </Steps>
 
-**Done.** Your Atlassian connector is now pulling access data into C1.
+**That's it!** Your Atlassian connector is now pulling access data into C1.
 </Tab>
 <Tab title="Self-hosted">
 **Follow these instructions to use the Atlassian connector, hosted and run in your own environment.**
@@ -190,39 +228,41 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-atlassian): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-atlassian): For stable binaries (Windows/Linux/macOS) and container images.
 
-* [GitHub repository](https://github.com/conductorone/baton-atlassian): Access the source code, report issues, or contribute to the project.
 
 ### Step 1: Configure the Atlassian connector
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **Baton** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new Atlassian connector:
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     In the **Settings** area of the page, click **Edit**.
     </Step>
     <Step>
     Click **Rotate** to generate a new Client ID and Secret.
-	Carefully copy and save these credentials. We'll use them in Step 2.
+
+    Carefully copy and save these credentials. We'll use them in Step 2.
     </Step>
 </Steps>
 
@@ -245,18 +285,18 @@ stringData:
   BATON_CLIENT_SECRET: <C1 client secret>
 
   # Atlassian credentials
-  BATON_API_TOKEN: <Atlassian organization API access token>
-  BATON_ORG: <Atlassian org ID>
+  BATON_ACCESS_TOKEN: <Atlassian organization API access token>
+  BATON_ORGANIZATION_ID: <Atlassian org ID>
 
   # Optional: include if you want C1 to provision access using this connector
-  BATON_PROVISIONING: true
+  BATON_PROVISIONING: "true"
 
   # Optional: include for account provisioning (creating new users)
   BATON_SCIM_TOKEN: <Atlassian SCIM token>
   BATON_SCIM_BASE_URL: <Atlassian SCIM base URL>
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -276,7 +316,7 @@ spec:
     metadata:
       labels:
         app: baton-atlassian
-        baton: true
+        baton: "true"
         baton-app: atlassian
     spec:
       containers:
@@ -298,12 +338,10 @@ spec:
     Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
     </Step>
     <Step>
-    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Atlassian connector to. Atlassian data should be found on the **Entitlements** and **Accounts** tabs.
+    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Atlassian connector to. Atlassian data should be found on the **Entitlements** and **Accounts** tabs.
     </Step>
 </Steps>
 
-**Done.** Your Atlassian connector is now pulling access data into C1.
+**That's it!** Your Atlassian connector is now pulling access data into C1.
 </Tab>
 </Tabs>
-
-

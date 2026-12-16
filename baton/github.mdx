@@ -9,7 +9,7 @@ sidebarTitle: "GitHub"
 <Tip>
 **This is an updated and improved version of the GitHub integration!** The v2 version of the GitHub integration adds provisioning support for repositories and modernizes the underlying architecture. If you're setting up a GitHub connector with C1 for the first time, you're in the right place.
 
-Use this integration if your organization accesses GitHub at `github.com`. If you use a custom domain, follow the instructions to set up the [GitHub Enterprise](/baton/github-enterprise) integration.
+Use this connector if your organization is on `github.com`. You can manage one organization per GitHub App, or several organizations with a single personal access token. It's the only GitHub connector that supports fine-grained personal access tokens. To compare the GitHub connectors and pick the right one, see [Choose a GitHub connector](/baton/choose-github-connector).
 </Tip>
 
 ## Capabilities
@@ -20,14 +20,21 @@ Use this integration if your organization accesses GitHub at `github.com`. If yo
 | Repositories | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Teams | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Orgs | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Org roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | GitHub Apps (NHI) | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 | Secrets - API keys | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 
-The GitHub connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning). New accounts will send an invitation to the account owner; if an invitation is pending, the account status will be shown as **Unspecified**. 
+The GitHub connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning). New accounts will send an invitation to the account owner; while an invitation is pending, the account status will be shown as **Pending**. Expired invitations also report **Pending**, distinguished by `invitation_expired` in the status details. 
+
+<Note>
+**Enterprise Managed Users (EMU):** If your GitHub organization uses Enterprise Managed Users, account provisioning fails with an error stating that accounts are provisioned by your identity provider, because GitHub does not allow org invitations for managed users. To create accounts for EMU users, use your identity provider's GitHub SCIM integration. The connector still syncs and governs access for existing EMU users.
+</Note>
 
 Repository permissions that are inherited through team membership are labeled as such on the relevant entitlement's **Grants** tab in the C1 web app. 
 
 [This connector can sync secrets](/product/admin/inventory) and display them on the **Inventory** page. 
+
+[This connector syncs non-human identities](/product/admin/nhi) and displays them on the **Identities overview** dashboard.
 
 ## Gather GitHub credentials 
 
@@ -214,6 +221,13 @@ Scroll down to the **Private keys** section of the app's page and click **Genera
 </Step>
 <Step>
 Carefully save the private key file.
+
+   The connector accepts a PEM-encoded **RSA** private key in either format, so no conversion is needed:
+
+   - **PKCS#1** — header line `-----BEGIN RSA PRIVATE KEY-----`, which is what **Generate a private key** produces
+   - **PKCS#8** — header line `-----BEGIN PRIVATE KEY-----`, which is what OpenSSL 3.0+ produces by default
+
+   When you configure the connector, you can supply either the key file itself or the PEM contents of that file.
 </Step>
 <Step>
 Finally, install the new app on your GitHub organization. Navigate to **Developer Settings** > **GitHub Apps**.
@@ -249,27 +263,26 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **GitHub v2** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new GitHub connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   * Add the connector to a managed app (select from the list of existing managed apps)
-
-   * Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -294,7 +307,15 @@ If you're using a GitHub app to set up the connector:
 
    1. Enter your app ID into the **GitHub app ID** field.
 
-   1. Click **Choose file** and upload your private key file.
+   1. Provide the GitHub App's private key one of two ways:
+      - Click **Choose file** and upload your private key (`.pem`) file, or
+      - Paste the key's raw PEM contents into the **GitHub App private key (PEM)** field. Because this field only accepts a single line of text, replace every line break in the PEM with a literal `\n` (backslash, then the letter `n`) before pasting it in — the connector unescapes these back into real line breaks. If both fields are filled in, the pasted **GitHub App private key (PEM)** value takes precedence.
+
+        Pasting the file's contents unchanged does not work: the browser replaces the line breaks with spaces, and the connector rejects the value with `invalid private key PEM format`. Run this to produce the single-line form, then paste the result:
+
+        ```bash
+        awk '{printf "%s\\n", $0}' your-private-key.pem
+        ```
 
    1. In the **Organization** field, enter the name of the GitHub organization associated with the GitHub app. **You must enter a single organization name in this field or the connector configuration will fail.**
 
@@ -322,35 +343,33 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-github): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-github): For stable binaries (Windows/Linux/macOS) and container images.
 
-* [GitHub repository](https://github.com/conductorone/baton-github): Access the source code, report issues, or contribute to the project.
 
 ### Step 1: Set up a new GitHub connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new GitHub connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   * Add the connector to a managed app (select from the list of existing managed apps)
-
-   * Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -386,7 +405,10 @@ stringData:
 
   # GitHub credentials if configuring with a GitHub app
   BATON_APP_ID: <GitHub app ID>
-  BATON_APP_PRIVATEKEY_PATH: <Path to the private key file for the GitHub app>
+  # Supply the private key one of two ways:
+  BATON_APP_PRIVATEKEY_PATH: /etc/baton-github/keys/private-key.pem
+  # ...or pass the raw PEM contents directly (takes precedence when both are set):
+  # BATON_APP_PRIVATEKEY: <Raw PEM contents of the private key for the GitHub app>
   BATON_ORGS: <Name of the single GitHib org the app was created for>
 
   # Optional: include if you want C1 to provision access using this connector
@@ -398,9 +420,22 @@ stringData:
   # Optional: enable for orgs with thousands of repos or members to reduce sync time.
   # See "Optimize sync for large organizations" below for trade-offs.
   BATON_DIRECT_COLLABORATORS_ONLY: true
+
+---
+# baton-github-app-key-secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: baton-github-app-key
+type: Opaque
+stringData:
+  private-key.pem: |
+    <Contents of the GitHub app's private key (.pem) file>
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+If you're using `BATON_APP_PRIVATEKEY_PATH`, the private key must be mounted into the container as a file rather than passed as an environment variable. The manifest above stores the key in its own Secret so it can be mounted as a volume in the deployment configuration below. Set `BATON_APP_PRIVATEKEY_PATH` to the path where the key will be mounted. If you use `BATON_APP_PRIVATEKEY` instead, the raw PEM contents are passed directly and no volume mount is needed.
+
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -433,7 +468,17 @@ spec:
         envFrom:
         - secretRef:
             name: baton-github-secrets
+        volumeMounts:
+        - name: github-app-key
+          mountPath: /etc/baton-github/keys
+          readOnly: true
+      volumes:
+      - name: github-app-key
+        secret:
+          secretName: baton-github-app-key
 ```
+
+The `volumeMounts` and `volumes` entries above are only needed if you're configuring the connector with a GitHub app using `BATON_APP_PRIVATEKEY_PATH`. Omit them if you're using an access token or `BATON_APP_PRIVATEKEY` instead.
 
 ### Step 3: Deploy the connector
 
@@ -442,7 +487,7 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the GitHub connector to. GitHub data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the GitHub connector to. GitHub data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 
@@ -470,4 +515,3 @@ If you see this error during sync, it most commonly means the GitHub App is miss
 This permission is required because the connector queries GitHub's GraphQL API to check whether your organization has SAML/SSO configured. GitHub restricts this data to apps with organization admin read access. Without it, the sync will fail.
 
 **To fix:** Go to your GitHub App settings, then navigate to **Permissions** > **Organization permissions** > **Administration** and set it to **Read-only**.
-

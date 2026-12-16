@@ -10,6 +10,10 @@ sidebarTitle: "Google Workspace"
 **This is an updated and improved version of the Google Workspace integration!** If you're setting up a Google Workspace connector with C1 for the first time, you're in the right place.
 </Tip>
 
+<Note>
+This page covers the Google Workspace **connector**, which syncs and provisions access data for identity governance. It does not control how you sign in to C1. To set up signing in to C1 with your Google account, see [Authenticate with Google](/product/how-to/qs-set-up-c1#authenticate-with-google).
+</Note>
+
 ## Capabilities
 
 | Resource | Sync | Provision |
@@ -21,6 +25,17 @@ sidebarTitle: "Google Workspace"
 
 The Google Workspace connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
 
+The connector also supports group creation (via the `create_group` connector action) and deletion, [continuous sync](/baton/faq#syncing), and targeted sync for accounts, groups, and roles.
+
+[This connector syncs non-human identities](/product/admin/nhi) and displays them on the **Identities overview** dashboard.
+
+Continuous sync streams sign-in activity, app usage, and admin audit events between full syncs, so last-login data and membership changes stay current. It requires the `admin.reports.audit.readonly` scope.
+
+For third-party OAuth apps, each app usage event comes from the user's most recent authorization of the app in the Google Workspace token audit log. Along with the app and the user, the connector collects:
+
+- The authorization's OAuth scopes, the event type (such as `authorize`), and the client type (such as `WEB` or `NATIVE_DESKTOP`).
+- The IP address the authorization came from, with its country, subdivision (state or province), and autonomous system number (ASN) when Google reports them.
+
 ### Connector actions
 
 Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.
@@ -31,7 +46,7 @@ Connector actions are custom capabilities that extend C1 automations with app-sp
 | disable_user | `user_id` (string, required) | Suspends a user account (idempotent) |
 | enable_user | `user_id` (string, required) | Unsuspends a user account (idempotent) |
 | change_user_primary_email | `resource_id` (string, required)<br/>`new_primary_email` (string, required) | Updates a user's primary email address |
-| transfer_user_drive_files | `resource_id` (string, required)<br/>`target_resource_id` (string, required)<br/>`privacy_levels` (string, optional) | Transfers Google Drive ownership from one user to another. Accepts `private` or `shared` for privacy_levels |
+| transfer_user_drive_files | `resource_id` (string, required)<br/>`target_resource_id` (string, required)<br/>`privacy_levels` (string list, optional) | Transfers Google Drive ownership from one user to another. Set `privacy_levels` to `private`, `shared`, or both. Defaults to both. Pass it as a list, not a single string. |
 | transfer_user_calendar | `resource_id` (string, required)<br/>`target_resource_id` (string, required)<br/>`release_resources` (boolean, optional) | Transfers Google Calendar data from one user to another |
 | change_user_org_unit | `user_id` (string, required)<br/>`org_unit_path` (string, required) | Moves a user to a different organizational unit |
 | offboarding_profile_update | `user_id` (string, required)<br/>`archive_account` (boolean, optional) | Comprehensive offboarding: removes from GAL, clears recovery details, deletes addresses/phones, optionally archives |
@@ -39,8 +54,57 @@ Connector actions are custom capabilities that extend C1 automations with app-sp
 | delete_all_oauth_tokens | `user_id` (string, required) | Revokes all third-party app authorizations |
 | delete_all_application_passwords | `user_id` (string, required) | Deletes all app-specific passwords |
 | create_group | `email` (string, required)<br/>`name` (string, required)<br/>`description` (string, optional) | Creates a new Google Workspace group |
-| modify_group_settings | `group_key` (string, required)<br/>`allow_external_members` (boolean, optional)<br/>`allow_web_posting` (boolean, optional)<br/>`who_can_post_message` (string, optional)<br/>`message_moderation_level` (string, optional) | Update settings for an existing Google Group |
+| modify_group_settings | `group_key` (string, required)<br/>`allow_external_members` (boolean, optional)<br/>`allow_web_posting` (boolean, optional)<br/>`who_can_post_message` (string, optional)<br/>`message_moderation_level` (string, optional) | Updates settings for an existing Google Group. `who_can_post_message` accepts `ANYONE_CAN_POST`, `ALL_IN_DOMAIN_CAN_POST`, `ALL_MEMBERS_CAN_POST`, `ALL_MANAGERS_CAN_POST`, `ALL_OWNERS_CAN_POST`, or `NONE_CAN_POST`. `message_moderation_level` accepts `MODERATE_NONE`, `MODERATE_NEW_MEMBERS`, `MODERATE_NON_MEMBERS`, or `MODERATE_ALL_MESSAGES`. Other values are rejected. |
 | update_user_manager | `user_id` (string, required)<br/> `manager_email` (string, required) | Updates the manager relation for a user in Google Workspace. Updates the 'manager' entry in the user's Relations field |
+| update_user_profile | `user_id` (resource ID, required)<br/>`given_name` (string, optional)<br/>`family_name` (string, optional)<br/>`recovery_email` (string, optional)<br/>`recovery_phone` (string, optional)<br/>`department` (string, optional)<br/>`job_title` (string, optional)<br/>`cost_center` (string, optional)<br/>`employee_type` (string, optional)<br/>`employee_id` (string, optional)<br/>`manager_email` (string, optional)<br/>`addresses` (JSON string, optional)<br/>`custom_schemas` (JSON string, optional) | Applies a partial update to a user's profile using patch semantics (only the provided fields change). Supports name fields, recovery details, Employee Information attributes (department, job title, cost center, employee ID, employee type), the manager relation, addresses, and custom-schema attribute values. `addresses` is a JSON array of Directory API address objects (`type` is required: `work`, `home`, `other`, or `custom` with `customType`; plus `streetAddress`, `locality`, `region`, `postalCode`, `country`, `countryCode`, `primary`, etc.; keys are camelCase, e.g. `postalCode`, not `postal_code`) that replaces the user's full address list — include every address to keep, or send `[]` to clear them all. Custom-schema definitions must already exist in the Workspace tenant. At least one updatable field is required. One narrow exception: an `employee_id` change that reduces the number of external IDs on the account (clearing it, or consolidating duplicate entries down to the new value), or an `addresses` value with fewer entries than the account currently has, uses a full-object update instead of a sparse patch (Google does not reliably shrink a repeated field via patch), which widens the read-modify-write window to the whole user for that specific call. An empty or invalid `manager_email` does not fail the call when another provided field is valid — see the partial-success note below. |
+| update_user | `user_id` (resource ID, required)<br/>`user_profile` (JSON string, required) | Updates a user's profile from a `user_profile` JSON object (keys: `given_name`, `family_name`, `recovery_email`, `recovery_phone`, `department`, `job_title`, `cost_center`, `employee_type`, `employee_id`, `manager_email`, `addresses`, `custom_schemas`). Consumed by C1 push rules for automated profile sync. Same partial-success behavior as `update_user_profile` for `manager_email`. |
+| make_admin | `user_id` (resource ID, required)<br/>`status` (boolean, required) | Promotes (`status=true`) or demotes (`status=false`) a user to/from super administrator |
+
+<Note>
+The synced user profile exposes the job title under both `title` and `job_title`, for backward compatibility. `update_user`'s `user_profile` JSON object accepts any of `job_title`, `jobTitle`, or `title` as the source key. `update_user_profile` has a fixed argument schema and only exposes `job_title` — pass the value under that key.
+</Note>
+
+<Note>
+The synced user profile includes each user's addresses, including `home` addresses, under the `addresses` key. The value is a JSON string in the same form the `addresses` argument takes, so a push rule can write it back to `update_user` unchanged.
+</Note>
+
+<Note>
+`update_user_profile` and `update_user` never clear an assigned manager, matching the behavior of `update_user_manager`. An empty or invalid `manager_email` is not applied. Unlike other invalid fields, it does not fail the whole call as long as one other provided field is valid.
+
+Both actions return `skipped_fields`, a comma-separated list naming any provided field that was not applied and why. A response of `success: true` means only that the call completed, so check `skipped_fields` to see whether `manager_email` was skipped. `update_user` also returns `updated_fields`, naming what changed. `update_user_profile` does not return that field.
+</Note>
+
+### Example automations
+
+The following examples show how to sequence connector actions for common Google Workspace workflows. Enabling and disabling accounts uses the [Account lifecycle action](/product/admin/automations-steps-reference#account-lifecycle-action) step, with its own **Target account** selector. Every other action listed maps to a [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) step in the C1 automation builder.
+
+#### Employee offboarding
+
+This sequence revokes access, transfers data, and disables the account:
+
+| Step | Action | Fields |
+|------|--------|--------|
+| 1 | `sign_out_user` | `user_id`: departing user's email or ID |
+| 2 | `delete_all_oauth_tokens` | `user_id`: departing user's email or ID |
+| 3 | `delete_all_application_passwords` | `user_id`: departing user's email or ID |
+| 4 | `transfer_user_drive_files` | `resource_id`: departing user; `target_resource_id`: manager or archive account; `privacy_levels`: `shared` |
+| 5 | `transfer_user_calendar` | `resource_id`: departing user; `target_resource_id`: manager or archive account; `release_resources`: `true` |
+| 6 | `offboarding_profile_update` | `user_id`: departing user; `archive_account`: `true` |
+| 7 | `disable_user` (via **Account lifecycle action** step) | Target account: departing user |
+
+Steps 1–3 should run before data transfer to ensure the user cannot access or modify files during the transfer. Set `archive_account: true` in step 6 if your organization retains archived accounts for compliance.
+
+#### Employee onboarding
+
+This sequence activates the account and places the user in the correct structure:
+
+| Step | Action | Fields |
+|------|--------|--------|
+| 1 | `enable_user` (via **Account lifecycle action** step) | Target account: new hire |
+| 2 | `change_user_org_unit` | `user_id`: new hire; `org_unit_path`: for example, `/Engineering` or `/Sales` |
+| 3 | `update_user_manager` | `user_id`: new hire; `manager_email`: manager's email address |
+
+Use `enable_user` when accounts are pre-created in a suspended state (a common pattern for managing start-date access). The `change_user_org_unit` step ensures the user inherits the correct group policies and settings for their team.
 
 ## Before you begin
 
@@ -48,20 +112,20 @@ This connector authenticates with a **service account and domain-wide delegation
 
 You need:
 
-- **Google Cloud console access** to a project where you can enable APIs and create a service account: project **Owner**, or **Editor** plus the ability to manage service accounts.
-- **Permission to create a service account key** (`iam.serviceAccountKeys.create`), granted by the **Service Account Key Admin** role (`roles/iam.serviceAccountKeyAdmin`). See [Allow service account key creation](#allow-service-account-key-creation).
+- **Permission to create the project**, if you are creating a new one: **Project Creator** (`roles/resourcemanager.projectCreator`), granted at the organization or folder level. A project-level role cannot create a project. Skip this if you are using an existing project.
+- **Google Cloud roles on the project.** **Owner** covers everything else. Otherwise, grant three roles: **Service Usage Admin** (`roles/serviceusage.serviceUsageAdmin`) to enable APIs, **Service Account Creator** (`roles/iam.serviceAccountCreator`) to create the service account, and **Service Account Key Admin** (`roles/iam.serviceAccountKeyAdmin`) to create its JSON key. These roles belong to you, the person doing the setup. The service account itself needs no project role. See [Allow service account key creation](#allow-service-account-key-creation).
 - **A Google Workspace super admin** to authorize domain-wide delegation and to act as the impersonated administrator.
 - Either the **Connector Administrator** or **Super Administrator** role in C1.
 
 <Warning>
-**Check your organization's key policy first.** Google organizations created on or after May 3, 2024 block service account key creation by default. The connector requires a JSON key, so confirm you can create one before you start. See [Allow service account key creation](#allow-service-account-key-creation).
+**Check your organization's key policy first.** Google organizations created on or after May 3, 2024 block service account key creation by default. The default authentication method uses a JSON key, so confirm you can create one before you start. See [Allow service account key creation](#allow-service-account-key-creation). If your organization blocks keys and the connector is hosted by C1, use [workload identity](#authenticate-without-a-key-workload-identity) instead.
 </Warning>
 
 ### What the Google Cloud project provides
 
 | What | Why it matters |
 | :--- | :--- |
-| **Enabled APIs** | The connector calls the Admin SDK and Cloud Identity APIs, plus the Groups Settings API if you use group settings. Each must be enabled in your project. |
+| **Enabled APIs** | The connector calls the Admin SDK and Cloud Identity APIs, plus the Groups Settings API if you use group settings. The Admin SDK API must be enabled. See the table below for the others. |
 | **Service account** | The single identity C1 authenticates as. It needs no project IAM role. |
 | **JSON key** | The credential you upload to C1. Creating one requires the Service Account Key Admin role and an organization policy that permits key creation. |
 | **Domain-wide delegation** | The Workspace-side grant that authorizes the service account's scopes. This is what actually lets the connector read and write directory data. |
@@ -117,13 +181,15 @@ The Workspace APIs this connector uses don't require a billing account.
 
 ### Enable the APIs
 
-Enable the Admin SDK API, plus the Cloud Identity API and, if you use group settings, the Groups Settings API.
+Enable the Admin SDK API. Add the Cloud Identity API for stable enterprise application IDs, and the Groups Settings API if you use group settings.
 
 | API | Service ID | Required? | Used for |
 | :--- | :--- | :--- | :--- |
 | Admin SDK API | `admin.googleapis.com` | Required | Syncing users, groups, roles, and audit events, and running provisioning and data transfer actions |
-| Cloud Identity API | `cloudidentity.googleapis.com` | Required | Resolving SAML app IDs to stable identifiers when syncing enterprise applications |
+| Cloud Identity API | `cloudidentity.googleapis.com` | Recommended | Resolving SAML app IDs to stable identifiers when syncing enterprise applications. Leave it disabled and the connector derives those IDs from display names instead, which re-keys the resource if an app is renamed. Sync still succeeds. Enabling it later, with the `cloud-identity.inboundsso.readonly` scope granted, changes every SAML app's ID, so C1 replaces those resources. |
 | Groups Settings API | `groupssettings.googleapis.com` | Optional | The `modify_group_settings` connector action |
+| Security Token Service API | `sts.googleapis.com` | Workload identity only | Exchanging the C1-issued token for a Google token |
+| IAM Service Account Credentials API | `iamcredentials.googleapis.com` | Workload identity only | Signing the domain-wide delegation assertion as the service account |
 
 <Note>
 The Admin SDK API covers the Directory, Reports, and Data Transfer APIs. Enabling it once is enough. There is no separate Data Transfer API to enable, even though the connector requests the `admin.datatransfer` scope.
@@ -205,7 +271,7 @@ Earlier versions of this guide granted the service account the **Editor** role. 
 
 ### Allow service account key creation
 
-The connector authenticates with a JSON key, so your organization must permit key creation on this service account.
+The service account key method authenticates with a JSON key, so your organization must permit key creation on this service account. A C1-hosted connector can skip the key entirely with [workload identity](#authenticate-without-a-key-workload-identity).
 
 The `constraints/iam.disableServiceAccountKeyCreation` organization policy blocks key creation. **Google enforces this policy by default for organizations created on or after May 3, 2024**, so new organizations hit it unless an administrator grants an exception.
 
@@ -264,7 +330,7 @@ This exception applies only to the project you name. Enforcement elsewhere in yo
 </Note>
 
 <Warning>
-Google recommends against long-lived service account keys and prefers Workload Identity Federation where it's available. This connector requires a JSON key, so treat it as a sensitive credential: store it in a secrets manager, never commit it to source control, and rotate it on a schedule. See Google's [best practices for managing service account keys](https://cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys).
+Google recommends against long-lived service account keys and prefers Workload Identity Federation where it's available. A C1-hosted connector can use [workload identity](#authenticate-without-a-key-workload-identity) instead. If you use a JSON key, treat it as a sensitive credential: store it in a secrets manager, never commit it to source control, and rotate it on a schedule. See Google's [best practices for managing service account keys](https://cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys).
 </Warning>
 
 ### Create the key and get the unique ID
@@ -362,9 +428,9 @@ https://www.googleapis.com/auth/admin.directory.domain.readonly, https://www.goo
 | `admin.directory.group.member.readonly` | Read and sync the members of each group |
 | `admin.directory.rolemanagement.readonly` | Read and sync roles and their assignments |
 | `admin.directory.user.readonly` | Read and sync users |
-| `admin.reports.audit.readonly` | Sync usage events and admin events, used with incremental sync |
-| `admin.directory.user.security` | Discover OAuth apps through per-user token listing |
-| `cloud-identity.inboundsso.readonly` | Optional. Resolve SAML app IDs to stable identifiers. Without it, SAML app IDs fall back to display names |
+| `admin.reports.audit.readonly` | Sync usage and admin events for continuous sync. Also required to sync enterprise applications |
+| `admin.directory.user.security` | Discover OAuth apps through per-user token listing. Also required to sync enterprise applications, and permits three actions that revoke a user's access. See the warning below |
+| `cloud-identity.inboundsso.readonly` | Optional. Resolves SAML app IDs to stable identifiers; without it they fall back to display names. Granting it later changes every SAML app's ID, so C1 replaces those resources. Once granted, any other Cloud Identity error fails enterprise application sync and continuous sync of SAML app usage events until it is resolved |
 </Tab>
 
 <Tab title="Read/write">
@@ -380,18 +446,31 @@ https://www.googleapis.com/auth/admin.directory.domain.readonly, https://www.goo
 | `admin.directory.group.readonly` | Read and sync Google Groups |
 | `admin.directory.group.member` | Write. Manage group memberships, adding or removing users from groups |
 | `admin.directory.rolemanagement` | Write. Manage role assignments, granting or revoking roles |
-| `admin.directory.user` | Write. Provision and deprovision accounts |
-| `admin.reports.audit.readonly` | Sync usage events and admin events, used with continuous sync |
+| `admin.directory.user` | Write. Provision and deprovision accounts, update user profiles and custom-schema values, and promote and demote super administrators |
+| `admin.reports.audit.readonly` | Sync usage and admin events for continuous sync. Also required to sync enterprise applications |
 | `admin.datatransfer` | Write. Transfer user data between Google accounts |
 | `admin.directory.group` | Write. Provision groups |
-| `admin.directory.user.security` | Write. Discover OAuth apps and run actions that remove a user's access, such as sign out and deleting auth tokens and app passwords |
+| `admin.directory.user.security` | Write. Discover OAuth apps, sync enterprise applications, and run actions that remove a user's access, such as sign out and deleting auth tokens and app passwords |
 | `apps.groups.settings` | Write. Edit group settings. Requires the Groups Settings API |
-| `cloud-identity.inboundsso.readonly` | Optional. Resolve SAML app IDs to stable identifiers. Without it, SAML app IDs fall back to display names |
+| `cloud-identity.inboundsso.readonly` | Optional. Resolves SAML app IDs to stable identifiers; without it they fall back to display names. Granting it later changes every SAML app's ID, so C1 replaces those resources. Once granted, any other Cloud Identity error fails enterprise application sync and continuous sync of SAML app usage events until it is resolved |
 </Tab>
 </Tabs>
 
+<Note>
+Without `admin.directory.domain.readonly` (or `admin.directory.domain`), the connection fails. If another sync scope is missing, the sync succeeds but skips the resource types that need it. The users, roles and groups scopes can each be replaced by their write variant from the Read/write set:
+
+- Users: `admin.directory.user.readonly` or `admin.directory.user`
+- Roles: `admin.directory.rolemanagement.readonly` or `admin.directory.rolemanagement`
+- Groups: `admin.directory.group.readonly` or `admin.directory.group`, and `admin.directory.group.member.readonly` or `admin.directory.group.member`
+- Enterprise applications: the users scope, `admin.directory.user.security`, and `admin.reports.audit.readonly`
+
+Continuous sync needs `admin.reports.audit.readonly`: without it, the app usage and admin event feeds fail, and SAML and Google sign-in usage events are not collected at all. The app usage, SAML and Google sign-in feeds also need the users scope, and the app usage feed also needs `admin.directory.user.security`; without them, those feeds fail. Any other missing write scope only makes the matching provisioning task or action fail.
+</Note>
+
 <Warning>
-The write scopes let C1 provision and deprovision access. **If you don't want C1 to perform these tasks, use the read-only scope set.** Read-only still syncs users, groups, and roles, so it's sufficient when you use Google Workspace as your [directory](#set-google-workspace-as-your-c1-directory) and run access reviews.
+The write scopes let C1 provision and deprovision access. **If you do not want C1 to perform these tasks, use the read-only scope set.** Read-only still syncs users, groups, roles, and enterprise applications, so it is sufficient when you use Google Workspace as your [directory](#set-google-workspace-as-your-c1-directory) and run access reviews.
+
+The read-only set has one exception. `admin.directory.user.security` appears in both sets, and it permits three actions that revoke a user's access: `sign_out_user`, `delete_all_oauth_tokens`, and `delete_all_application_passwords`. These actions remain available with the read-only set. **If you do not want C1 to perform these tasks, do not grant this scope.** The connector then stops discovering OAuth apps, stops syncing enterprise applications, and continuous sync of app usage events fails.
 </Warning>
 
 ### Find your customer ID and primary domain
@@ -415,6 +494,62 @@ Click **Manage Domains**. Locate and copy the domain labeled as the **Primary Do
 
 **Done.** Next, move on to the connector configuration instructions.
 
+## Authenticate without a key (workload identity)
+
+A connector hosted by C1 can authenticate without a stored service account key. Use this when your organization blocks key creation or you don't want a long-lived key.
+
+<Note>
+Workload identity is available only for C1-hosted connectors, and it must be enabled for your C1 tenant. Contact C1 support to enable it.
+</Note>
+
+**How it works:** for each token refresh, C1 issues a short-lived JWT for this connector. Your Google Cloud project trusts C1 through a workload identity pool, exchanges that JWT for a Google token, and lets it sign a domain-wide delegation assertion as your service account. Domain-wide delegation, the admin email and the OAuth scopes work exactly as with a key.
+
+You still need the service account and its domain-wide delegation, but not its JSON key. Follow [Create a service account](#create-a-service-account), get its numeric Unique ID as in [Create the key and get the unique ID](#create-the-key-and-get-the-unique-id) without creating the key, and skip [Allow service account key creation](#allow-service-account-key-creation). You also need **Workload Identity Pool Admin** (`roles/iam.workloadIdentityPoolAdmin`) on the project, and permission to grant roles on the service account, such as **Service Account Admin** (`roles/iam.serviceAccountAdmin`).
+
+<Steps>
+<Step>
+Enable the **Security Token Service API** and the **IAM Service Account Credentials API**, in addition to the APIs in [Enable the APIs](#enable-the-apis).
+</Step>
+<Step>
+Create a workload identity pool and an OIDC provider that trusts your C1 tenant. The issuer is your C1 tenant URL followed by `/auth/v1/workload-identity`, for example `https://acme.conductor.one/auth/v1/workload-identity`.
+
+```bash
+gcloud iam workload-identity-pools create c1-pool \
+  --project=PROJECT_ID --location=global \
+  --display-name="ConductorOne"
+
+gcloud iam workload-identity-pools providers create-oidc c1-oidc \
+  --project=PROJECT_ID --location=global \
+  --workload-identity-pool=c1-pool \
+  --issuer-uri="https://acme.conductor.one/auth/v1/workload-identity" \
+  --attribute-mapping="google.subject=assertion.sub"
+```
+
+Leave the allowed audiences unset. C1 sets the token's audience to the provider's default, `https://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/c1-pool/providers/c1-oidc`.
+
+Let Google fetch C1's signing keys from the issuer. Don't upload a JWKS file to the provider: C1 rotates its keys daily, so an uploaded copy stops working within about two days.
+</Step>
+<Step>
+Create the connector in C1: in [Configure the Google Workspace connector](#configure-the-google-workspace-connector), choose the **Workload identity (ConductorOne)** authentication method. Enter the provider as `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/c1-pool/providers/c1-oidc` (the project number, not the project ID), and the service account's email. Syncs fail with `PERMISSION_DENIED` until you finish the next step.
+</Step>
+<Step>
+Let only this connector sign as the service account. Each token C1 issues names one connector in its subject, `c1:tenant/<tenant ID>/app/<app ID>/connector/<connector ID>`. The app ID and connector ID are the last two parts of the connector's page URL in C1 (`.../connector/<catalog ID>/<app ID>/<connector ID>`). Ask C1 support for your tenant ID.
+
+```bash
+gcloud iam service-accounts add-iam-policy-binding SERVICE_ACCOUNT_EMAIL \
+  --project=PROJECT_ID \
+  --role=roles/iam.serviceAccountTokenCreator \
+  --member="principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/c1-pool/subject/c1:tenant/TENANT_ID/app/APP_ID/connector/CONNECTOR_ID"
+```
+
+If you delete the connector and create it again, it gets a new connector ID: grant the role to the new subject.
+
+<Warning>
+Don't grant the role to the whole pool (`principalSet://.../c1-pool/*`). Your tenant's issuer signs tokens for every workload identity connector in your C1 tenant, and a provider only checks the issuer and the audience. A pool-wide grant lets any connector in your tenant that obtains a token with this provider's audience act as the service account, with its domain-wide delegation. Binding the single subject closes that.
+</Warning>
+</Step>
+</Steps>
+
 ## Configure the Google Workspace connector
 
 <Warning>
@@ -427,29 +562,26 @@ This task requires either the **Connector Administrator** or **Super Administrat
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Google Workspace v2** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Google Workspace connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
 
-   - **If you are the connector owner**, go on to the next step.
-
-   - **If someone else is the connector owner**, you can stop here. C1 will notify the connector owner by email that their help is needed to complete the setup process.
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -465,6 +597,8 @@ In the **Administrator email** field, enter the email address of a Google Worksp
 </Step>
 <Step>
 In the **Credentials (JSON)** area, click **Choose file** and upload the file.
+
+   To authenticate without a key, choose the **Workload identity (ConductorOne)** method instead and fill in **Workload identity provider** and **Service account email**. See [Authenticate without a key](#authenticate-without-a-key-workload-identity).
 </Step>
 <Step>
 Click **Save**.
@@ -484,27 +618,33 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-google-workspace): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-google-workspace): For stable binaries (Windows/Linux/macOS) and container images.
 
-* [GitHub repository](https://github.com/conductorone/baton-google-workspace): Access the source code, report issues, or contribute to the project.
 
 ### Step 1: Set up a new Google Workspace connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** **Connectors** > **Add connector**
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**
 </Step>
 <Step>
 Search for **Baton** and click **Add**
 </Step>
 <Step>
-Choose whether to add to an existing application or create new
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
+
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the connector owner(s)
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Create and add details**
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area, click **Edit**
@@ -531,24 +671,34 @@ kind: Secret
 metadata:
   name: baton-google-workspace-secrets
 type: Opaque
-data:
+stringData:
   # C1 credentials
-  BATON_CLIENT_ID: <base64 encoded C1 client ID>
-  BATON_CLIENT_SECRET: <base64 encoded C1 client secret>
-  
-  # Google Workspace specific credentials
-  BATON_CUSTOMER_ID: <base64 encoded customer ID>
-  BATON_DOMAIN: <base64 encoded domain>
-  BATON_ADMINISTRATOR_EMAIL: <base64 encoded administrator email>
-  BATON_CREDENTIALS_JSON: <base64 encoded credentials JSON>
+  BATON_CLIENT_ID: <C1 client ID>
+  BATON_CLIENT_SECRET: <C1 client secret>
+
+  # Google Workspace credentials
+  BATON_CUSTOMER_ID: <Your customer ID>
+  BATON_DOMAIN: <Your primary domain>
+  BATON_ADMINISTRATOR_EMAIL: <Your administrator email>
+
+  # Paste the service account JSON key as a block scalar, indented under the pipe
+  BATON_CREDENTIALS_JSON: |
+    {
+      "type": "service_account",
+      "project_id": "<Your project ID>",
+      "private_key_id": "<Your private key ID>",
+      "private_key": "<Your private key>",
+      "client_email": "<Your service account email>",
+      "client_id": "<Your service account unique ID>"
+    }
 
   # Optional: include if you want C1 to provision access using this connector
-  BATON_PROVISIONING: true
+  BATON_PROVISIONING: "true"
 ```
 
-**Base64 Encoding:** Use `echo -n "your-value" | base64` to encode your secrets,
+`stringData` takes plain values, so no base64 encoding is required. Quote `"true"` so Kubernetes reads it as a string rather than a Boolean.
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -590,7 +740,7 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Google Workspace connector to. Google Workspace data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Google Workspace connector to. Google Workspace data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 
@@ -643,6 +793,10 @@ If Google Workspace is your company's identity provider (meaning that it is used
 | `SERVICE_DISABLED` or "API has not been used in project ... before or it is disabled" | The connector's API isn't enabled in the project. | Enable it. See [Enable the APIs](#enable-the-apis). |
 | Authentication succeeds but the sync returns no users or `Not Authorized to access this resource/api` | The **Administrator email** isn't a super admin, or the **Customer ID** is wrong. | Confirm both values. See [Find your customer ID and primary domain](#find-your-customer-id-and-primary-domain). |
 | The connector worked and then stopped authenticating | The service account key expired under `constraints/iam.serviceAccountKeyExpiryHours`, or someone deleted it. | Create a new key and upload it to the connector. |
+| `workload identity signJwt ... failed` with `PERMISSION_DENIED` | The connector's subject lacks **Service Account Token Creator** on the service account, or the IAM Service Account Credentials API is disabled. | Grant the role to the connector's subject and enable the API. See [Authenticate without a key](#authenticate-without-a-key-workload-identity). |
+| `workload identity STS token exchange failed` with `Error connecting to the given credential's issuer` | Google can't fetch your C1 tenant's issuer, or the provider's issuer URI is wrong. | Check the provider's issuer is your tenant URL followed by `/auth/v1/workload-identity`. |
+| `workload identity STS token exchange failed` with an audience or issuer mismatch | The **Workload identity provider** in C1 doesn't match the Google provider, or it uses the project ID instead of the project number. | Enter `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`. |
+| `workload identity ConductorOne token failed` | Workload identity isn't enabled for your C1 tenant. | Contact C1 support. |
 
 ### When adding permissions to my Google Workspace API Client permissions I get authorization errors
 

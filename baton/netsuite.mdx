@@ -13,6 +13,7 @@ sidebarTitle: "Oracle NetSuite"
 | Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Login Access | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Permissions | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | |
 
 The NetSuite connector supports [automatic account provisioning](/product/admin/account-provisioning).
 
@@ -39,6 +40,35 @@ The NetSuite connector supports creating new employee accounts directly from C1.
 | `roleID` | Internal ID of the NetSuite role to assign to the employee at creation time. | Employee Center |
 | `giveAccess` | Whether the employee should have login access to NetSuite (`true` or `false`). | `true` |
 | `skipDefaultRole` | When `true`, skips assigning the default Employee Center role if no `roleID` is provided. Use this when the role will be assigned separately via a grant step. | `false` |
+| `title` | The employee's job title. | None |
+| `department` | Name or internal ID of the department to assign to the employee. Use the department's own name (for example, `Engineering`), not its full hierarchical name. The value is matched as a name first and used as an internal ID only if no department has that name. If more than one active department has the name, account creation fails; use the internal ID instead. Required if your NetSuite account makes Department mandatory on employees, for example when **Make Departments Mandatory** is enabled under **Setup > Accounting > Accounting Preferences**. | None |
+| `supervisor` | Email address or internal ID of the employee's supervisor (manager). | None |
+| `releaseDate` | The employee's release (termination) date, formatted as `YYYY-MM-DD`. | None |
+| `customFields` | A JSON object mapping custom employee field script IDs (`custentity...`) to values. See [Custom fields in account creation](#custom-fields-in-account-creation). | None |
+
+### Custom fields in account creation
+
+Use `customFields` to set custom employee fields (fields whose script ID starts with `custentity`) when the employee is created. The value is a JSON object keyed by the field's script ID, which you can find under **Customization > Lists, Records, & Fields > Entity Fields** in NetSuite:
+
+```json
+{
+  "custentity_payroll_id": "12345",
+  "custentity_termination_date": "2027-01-31",
+  "custentity_cost_center": {"id": "9"}
+}
+```
+
+Use a string for free-form text and date fields (dates as `YYYY-MM-DD`), `true` or `false` for checkbox fields, and `{"id": "<internal ID>"}` for list or record fields. Empty values are skipped. Multi-select fields aren't supported yet.
+
+Any mapping whose name is itself a custom field script ID (for example, a mapping named `custentity_payroll_id`) is also sent as a custom field. Script IDs are matched case-insensitively. If the same field is set both ways, the individual mapping takes precedence, unless its value is empty, in which case the `customFields` value is used.
+
+<Note>
+The connector tells NetSuite to warn about unknown field names instead of rejecting them, so those fields are silently not set. Badly formatted values, such as the wrong type or format for a custom field or date, cause account creation to fail with NetSuite's error, and references to internal IDs that don't exist are rejected. If a custom field isn't populated on the new employee, check that the script ID is spelled correctly, that the field is applied to employee records, that the value uses the right type, and that the connector's role has **Edit** access to the field (see [Permissions for custom fields](#permissions-for-custom-fields)).
+</Note>
+
+<Note>
+Setting `department` requires the connector's role to have the **Lists - Departments** (View) permission, even when you provide an internal ID, because the value is always looked up by name first. Department names and supervisor emails only match active records. Supervisor internal IDs are used directly, without a lookup.
+</Note>
 
 ### Role assignment and login access
 
@@ -53,7 +83,7 @@ The NetSuite connector supports creating new employee accounts directly from C1.
 **If `roleID` is not provided and `giveAccess` is `false`**, no role is included in the create request regardless of `skipDefaultRole`.
 
 <Note>
-To add `giveAccess` or `skipDefaultRole` to your mapping, click **Add mapping** in the **Optional mappings** section of the provisioning policy configuration.
+To add `giveAccess`, `skipDefaultRole`, or any of the other optional fields to your mapping, click **Add mapping** in the **Optional mappings** section of the provisioning policy configuration.
 </Note>
 
 <Warning>
@@ -68,6 +98,10 @@ The connector surfaces whether an employee can sign in to NetSuite as a dedicate
 Login Access only controls whether an employee can sign in. It does not assign or remove roles. Use role grants to control what an employee can do once they can log in.
 </Note>
 
+<Warning>
+**Granting a role also turns on login access and emails the employee.** When C1 grants a NetSuite role, the connector sets **Login Access** (`giveAccess`) to `true` on the employee and asks NetSuite to send the employee a notification email (`sendEmail`). An employee who had no login access can sign in to NetSuite after any role grant. To remove sign-in, revoke the **Login Access** entitlement separately.
+</Warning>
+
 ### Revoking the last role
 
 NetSuite does not allow removing the last role from an employee while `giveAccess` is `true`. If you attempt to do so, the API returns an error.
@@ -78,9 +112,34 @@ By default, the connector does not override this restriction. To allow the conne
 When this flag is enabled, revoking an employee's last role will also remove their login access. Only enable it if that is the intended behavior for your deprovisioning policy.
 </Warning>
 
+## Role permissions
+
+The connector can optionally sync the granular **permissions** that NetSuite roles confer, with their access level (View, Create, Edit, Full), read from NetSuite's `rolepermissions` data. This lets reviewers see exactly what a role grants — not just the role name — during a user access review.
+
+When enabled, each distinct NetSuite permission (for example *Sales Order* or *Custom Lists*) is synced once as a **Permission** resource, with one entitlement per access level: **View**, **Create**, **Edit**, and **Full**. Every role that confers a permission is granted the entitlement matching its access level, and users who hold the role show **derived access** to that permission level, attributed to the role that confers it. A user holding two roles that confer the same permission at different levels shows both, each attributed to its role.
+
+Because a NetSuite permission cannot be granted or revoked on its own, this derived access is **revocable only at the role** — reviewing and revoking happens at the role level, exactly as NetSuite enforces it.
+
+The connector syncs **access levels only**. NetSuite role-level restrictions (employee, subsidiary, and department/class/location restrictions) are not represented — a permission whose scope is limited by a role restriction displays at its base access level.
+
+<Note>
+Permission syncing is **off by default**. Enable the **Permissions** resource type when configuring the connector's sync or an access review campaign. The connector syncs every permission assigned to at least one role (typically a few hundred resources), so enable it when reviewers need permission-level visibility.
+</Note>
+
+<Tip>
+This uses the **Setup - Bulk Manage Roles** permission already listed in the integration role setup below. If that permission is missing, the connector fails the sync with a clear error rather than silently omitting permission data.
+</Tip>
+
 ## Gather NetSuite credentials 
 
 Configuring the connector requires you to pass in credentials generated in NetSuite. Gather these credentials before you move on. 
+
+The connector supports two authentication methods:
+
+- **Token-Based Authentication (TBA)**: a consumer key and secret plus a token key and secret.
+- **OAuth 2.0 client credentials (machine to machine)**: a client ID, a certificate ID, and a private key. Use this method if your organization requires OAuth 2.0.
+
+The account ID, integration, and role steps apply to both methods. Then follow either **Generate a token key and token secret** (TBA) or **Set up OAuth 2.0 client credentials**.
 
 <Warning>
 A user with an **Administrator** role in NetSuite must perform this task.
@@ -89,7 +148,7 @@ A user with an **Administrator** role in NetSuite must perform this task.
 <Tip>
 **Before you begin:** Make sure you have enabled the following features for your NetSuite instance:
 
-- Token-Based Authentication
+- Token-Based Authentication (TBA) or OAuth 2.0, depending on the authentication method you choose
 - REST Web Services
 - Suite Analytics Workbook
 
@@ -117,17 +176,20 @@ In NetSuite, navigate to **Setup** > **Integrations** > **Manage Integrations**.
 Give the new integration a name, such as "C1".
 </Step>
 <Step>
-Check the box for **TOKEN-BASED AUTHENTICATION**.
+On the **Authentication** tab, select the authentication method:
+
+- For TBA, check the box for **TOKEN-BASED AUTHENTICATION**.
+- For OAuth 2.0 client credentials, check the box for **CLIENT CREDENTIALS (MACHINE TO MACHINE) GRANT** and, under **Scope**, check **REST WEB SERVICES**.
 
 <Tip>
-Make sure **OAuth 2.0 Authorization Code Grant** is unchecked on the Authentication tab. NetSuite may enable this by default, which requires a Redirect URI that is not needed for the C1 connector. The C1 NetSuite connector uses Token-Based Authentication only.
+Make sure **OAuth 2.0 Authorization Code Grant** is unchecked on the Authentication tab. NetSuite may enable this by default, which requires a Redirect URI that is not needed for the C1 connector. The C1 NetSuite connector doesn't use the authorization code grant.
 </Tip>
 </Step>
 <Step>
-Click **Save**. The new integration is created, and its consumer key and consumer secret are shown.
+Click **Save**. The new integration is created, and its credentials are shown: the consumer key and consumer secret for TBA, or the client ID and client secret for OAuth 2.0 client credentials.
 </Step>
 <Step>
-Make a careful note of these credentials (they won't be shown again).
+Make a careful note of these credentials (they won't be shown again). The OAuth 2.0 client credentials method only needs the client ID.
 </Step>
 </Steps> 
 
@@ -144,11 +206,13 @@ Give the new role a name, such as "C1 integration".
 Assign the following permissions to the role:
 
    - Setup - REST Web Services
-   - Setup - Log in using Access Tokens
+   - Setup - Log in using Access Tokens (TBA only)
+   - Setup - Log in using OAuth 2.0 Access Tokens (OAuth 2.0 client credentials only)
    - Setup - Bulk Manage Roles
    - Reports- Suite Analytics Workbook
    - Lists - Employee Record
    - Lists - Employees
+   - Lists - Departments (only if you use the `department` account creation field)
 
    <Tip>
    **Why are these permissions needed?** The integration uses these permissions to read and query SuiteQL tables containing information on roles and employees.
@@ -194,6 +258,43 @@ Make a careful note of these credentials (they won't be shown again).
 </Step>
 </Steps> 
 
+### Set up OAuth 2.0 client credentials
+
+Skip this section if you're using TBA.
+
+<Steps>
+<Step>
+On your computer, generate a certificate and private key. NetSuite accepts RSA keys of 3072 or 4096 bits, or EC keys on P-256, P-384, or P-521, and certificates valid for up to two years. For example:
+
+```bash
+openssl req -new -x509 -newkey rsa:4096 -keyout private.pem -sigopt rsa_padding_mode:pss -sha256 -sigopt rsa_pss_saltlen:64 -out public.pem -nodes -days 365
+```
+
+Keep `private.pem` secret. You'll paste its full contents into C1.
+</Step>
+<Step>
+In NetSuite, navigate to **Setup** > **Integration** > **Manage Authentication** > **OAuth 2.0 Client Credentials (M2M) Setup**. Click **Create New**. This page requires the **OAuth 2.0 Authorized Applications Management** permission, which the Administrator role has.
+</Step>
+<Step>
+Select the user (entity), the C1 integration role, and the application (integration) you created in the previous steps, and upload `public.pem`.
+
+<Warning>
+**Don't map the certificate to the Administrator role.** NetSuite blocks REST web services over OAuth 2.0 for any role that has the **OAuth 2.0 Authorized Applications Management** permission, so the connector fails to authenticate. Map it to the C1 integration role.
+</Warning>
+</Step>
+<Step>
+Click **Save**. Make a note of the **Certificate ID** shown for the new mapping.
+</Step>
+</Steps>
+
+<Warning>
+**Syncs stop when the certificate expires.** NetSuite rejects the connector once the uploaded certificate expires or is revoked. Before that happens, create a new mapping with a new certificate and update the certificate ID and private key in C1.
+</Warning>
+
+<Note>
+**Sandbox refreshes clear the setup.** NetSuite doesn't copy the OAuth 2.0 client credentials setup to sandbox or Release Preview accounts, and a sandbox refresh removes it. Repeat this section in each account you connect.
+</Note>
+
 **Done.** Next, move on to the connector configuration instructions. 
 
 ## Configure the NetSuite connector
@@ -211,39 +312,38 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **NetSuite** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new NetSuite connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
 </Step>
 <Step>
-In the **Account ID** field, enter the NetSuite domain.
+In the **Account ID** field, enter your NetSuite account ID as shown under **Setup** > **Company** > **Company Information** (for example, `1234567`, or `1234567_SB1` for a sandbox). Don't enter the domain (`1234567-sb1.suitetalk.api.netsuite.com`): the connector rejects account IDs that contain dashes.
 </Step>
 <Step>
-In the **Consumer key** and **Consumer secret** fields, enter the credentials you generated.
-</Step>
-<Step>
-In the **Token key** and **Token secret** fields, enter the credentials you generated.
+Select the authentication method you set up and enter its credentials:
+
+- **Token-Based Authentication**: enter the **Consumer key**, **Consumer secret**, **Token key**, and **Token secret** you generated.
+- **OAuth 2.0 Client Credentials**: enter the integration's client ID in **OAuth 2.0 Client ID**, the **OAuth 2.0 Certificate ID**, and the full contents of `private.pem` in **OAuth 2.0 Private Key**.
 </Step>
 <Step>
 (Optional) In the **Custom Employee Fields** field, enter a comma-separated list of custom employee field IDs to include in the sync (e.g. `custentity_zone,custentity_cost_center`). See [Custom Fields](#custom-fields) for details.
@@ -266,33 +366,32 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-netsuite): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-netsuite): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new NetSuite connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new NetSuite connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -329,6 +428,15 @@ stringData:
   BATON_TOKEN_KEY: <NetSuite token key>
   BATON_TOKEN_SECRET: <NetSuite token secret>
 
+  # Or, for OAuth 2.0 client credentials, replace the four TBA values above with:
+  # BATON_AUTH_METHOD: oauth2-client-credentials
+  # BATON_NETSUITE_OAUTH2_CLIENT_ID: <NetSuite integration client ID>
+  # BATON_NETSUITE_OAUTH2_CERTIFICATE_ID: <Certificate ID from the M2M mapping>
+  # BATON_NETSUITE_OAUTH2_PRIVATE_KEY: |
+  #   -----BEGIN PRIVATE KEY-----
+  #   <contents of private.pem>
+  #   -----END PRIVATE KEY-----
+
   # Optional: comma-separated custom employee field IDs
   # BATON_CUSTOM_EMPLOYEE_FIELDS: custentity_zone,custentity_cost_center
 
@@ -339,7 +447,7 @@ stringData:
   BATON_PROVISIONING: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -381,7 +489,7 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the NetSuite connector to. NetSuite data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the NetSuite connector to. NetSuite data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 
@@ -406,7 +514,7 @@ Field access is configured per-field in NetSuite:
 1. Navigate to **Customization** > **Lists, Records, & Fields** > **Entity Fields**.
 2. Click on the custom field.
 3. Go to the **Access** subtab.
-4. Ensure the connector's role has **View**, **Run**, or **Edit** access.
+4. Ensure the connector's role has **View**, **Run**, or **Edit** access. To set the field when creating accounts (see [Custom fields in account creation](#custom-fields-in-account-creation)), the role needs **Edit** access.
 
 <Tip>
 The connector validates access to each custom field at startup. If a field is not accessible, the connector will report a clear error message indicating which field could not be accessed.

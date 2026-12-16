@@ -7,9 +7,16 @@ sidebarTitle: "GitHub Enterprise"
 ---
 
 <Tip>
-**GitHub versus GitHub Enterprise: which integration should I use?** Follow the instructions on this page if your organization accesses GitHub at a custom domain.
+**Which GitHub connector should I use?** The GitHub Enterprise connector works with both GitHub Enterprise Server (GHES) and GitHub Enterprise Cloud (GHEC).
 
-If you access GitHub at `github.com`, go to the [GitHub](/baton/github) integration.
+This connector offers capabilities that the other GitHub connectors do not:
+
+- Support for GitHub Enterprise Server
+- Enterprise roles, including provisioning of the built-in Enterprise Owner role
+- Licenses
+- Member last activity
+
+Choose this connector if you need any of these features. To compare the GitHub connectors and pick the right one, see [Choose a GitHub connector](/baton/choose-github-connector).
 </Tip>
 
 ## Capabilities
@@ -20,27 +27,46 @@ If you access GitHub at `github.com`, go to the [GitHub](/baton/github) integrat
 | Repositories | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Teams | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Orgs\* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Org roles\*\* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Enterprise roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Org roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Enterprise roles\*\* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Licenses | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 | Secrets - API keys | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 | GitHub App | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| GitHub Activity\*\*\* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 
-The GitHub Enterprise connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning). New accounts will send an invitation to the account owner; if an invitation is pending, the account status will be shown as **Unspecified**. 
+The GitHub Enterprise connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning). New accounts will send an invitation to the account owner; if an invitation is pending, the account status will be shown as **Pending**.
+
+<Note>
+**Enterprise Managed Users (EMU):** C1 cannot create accounts in an organization that uses Enterprise Managed Users, because accounts in those organizations are provisioned by your identity provider. The invitation fails with an error stating that accounts are provisioned by the IdP. To create accounts for EMU users, use your identity provider's GitHub SCIM integration. The connector still syncs existing EMU users and governs their access, such as repositories, teams, and roles.
+</Note>
 
 \* Due to limitations on the GitHub API, syncing multiple orgs requires a personal access token (PAT). A separate connector and GitHub app is required when using the GitHub App integration.
 
-\*\* Organization roles are also referred to as "enterprise licenses" in GitHub's documentation.
+\*\* Only synced when **Enterprises** is set. Only the built-in **Enterprise Owner** role can be provisioned, and only with GitHub App authentication. See [Enterprise Owner provisioning](#enterprise-owner-provisioning) below.
+
+\*\*\* Only synced when **Sync user last activity** is enabled. See [Sync member last activity](#sync-member-last-activity) below.
 
 [This connector can sync secrets](/product/admin/inventory) and display them on the **Inventory** page. 
 
 <Warning>
-Syncing the **Licenses** resource type only works with a personal access token (classic). GitHub App installation tokens are not supported for license sync.
+Syncing the **Licenses** resource type only works with a personal access token (classic). GitHub App installation tokens are not supported for license sync. If you use a GitHub App and set **Enterprises**, leave the **Licenses** resource type disabled.
 </Warning>
+
+### Enterprise Owner provisioning
+
+C1 can grant and revoke the built-in **Enterprise Owner** role when the connector uses a GitHub App that is installed on both the enterprise account and the organization, with the **Enterprise people** permission set to read and write. A personal access token syncs enterprise roles but cannot provision them.
+
+Granting Owner sends the user an enterprise administrator invitation. The grant appears in C1 right away, but the user holds the role only after accepting the invitation in GitHub, and C1 shows a pending invitation and an accepted Owner as the same grant. For time-bound access, the clock starts when the invitation is sent. If the window closes before the user accepts, the invitation is cancelled and they never hold the role. GitHub expires pending invitations after seven days.
+
+A user who already administers the enterprise, such as a billing manager, cannot be invited, and the request fails with GitHub's reason. Manage Owner for those users in GitHub.
+
+Revoking Owner keeps the user as a member of the enterprise and cancels an invitation that has not been accepted.
+
+Enterprise roles are a GitHub Enterprise Cloud feature. Setting **Enterprises** on GitHub Enterprise Server fails the sync, because that host has no Owner invitation API. On Enterprise Cloud, if the app is not installed on the enterprise account, or the organization does not belong to that enterprise, that enterprise is left out of the sync. C1 then drops its Owner grants until the installation is restored.
 
 ## Gather GitHub Enterprise credentials 
 
-Configuring the connector requires you to pass in credentials generated in GitHub Enterprise. Gather these credentials before you move on. To set up the GitHub Enterprise connector, you can choose to create either a personal access token (classic) or a fine-grained access token.
+Configuring the connector requires you to pass in credentials generated in GitHub Enterprise. Gather these credentials before you move on. To set up the GitHub Enterprise connector, you can choose to create either a personal access token (classic) or a GitHub App.
 
 ### Option 1: Use a personal access token (classic)
 
@@ -100,11 +126,11 @@ Follow these instructions to integrate your GitHub instance by using a [GitHub a
 This process creates a GitHub app that is only available to your GitHub organization, then generates an installation token for that app, which can be used to integrate the GitHub organization with C1. This creates the equivalent of a personal access token, but does not tie the token to a specific identity.
 
 <Tip>
-**Integrating multiple GitHub organizations requires separate GitHub Apps and connectors.** GitHub Enterprise APIs do not support GitHub App tokens and require classic PATs with the [`admin:enterprise`](https://docs.github.com/en/rest/enterprise-teams/enterprise-teams?apiVersion=2022-11-28) scope.
+**Integrating multiple GitHub organizations requires separate GitHub Apps and connectors.** To sync and provision the built-in Enterprise Owner role, the same app must also be installed on the enterprise account. License sync still requires a classic PAT with the [`admin:enterprise`](https://docs.github.com/en/rest/enterprise-teams/enterprise-teams?apiVersion=2022-11-28) scope.
 </Tip>
 
 <Warning>
-A user with the **Org Owner** permission in the GitHub organization to be integrated with C1 must perform this task.
+A user with the **Org Owner** permission in the GitHub organization to be integrated with C1 must perform this task. Installing the app on the enterprise account requires an **Enterprise Owner**.
 </Warning>
 
 <Steps>
@@ -151,6 +177,7 @@ In the **Permissions** section of the page, give the app the following permissio
 
    - Enterprise permissions:
 
+      - **Enterprise people**: Read and write access (required to sync and provision the built-in Enterprise Owner role)
       - **Custom enterprise roles**: Read-only access
       - **Enterprise custom properties for organizations**: Read-only access
 
@@ -186,6 +213,9 @@ Select the repositories the app can act on.
 <Step>
 Click **Install**.
 </Step>
+<Step>
+To sync and provision the built-in Enterprise Owner role, install the app on the enterprise account as well. Open the app's installation page again and select your enterprise. The enterprise is listed as an installation target when you are an Enterprise Owner and the app requests enterprise permissions. See [Installing a GitHub App on your enterprise](https://docs.github.com/enterprise-cloud@latest/apps/using-github-apps/installing-a-github-app-on-your-enterprise). The enterprise installation does not grant organization or repository access, so both installations are needed.
+</Step>
 </Steps> 
 
 **Done.** Next, move on to the connector configuration instructions. 
@@ -205,27 +235,26 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **GitHub Enterprise** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new GitHub Enterprise connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -235,24 +264,26 @@ If you're using a personal access token to set up the connector:
 
    1. Click **Personal access token**.
 
-   1. In the **Instance URL** field, enter the URL of your GitHub Enterprise instance.
+   1. In the **Instance URL** field, enter the URL of your GitHub Enterprise instance. For GitHub Enterprise Cloud on `github.com`, enter `https://github.com` (the default). This field is required.
 
    1. Paste the token you generated into the **Personal access token** field.
 
    1. **Optional.** If you want to sync only specific organizations, enter the organizations' names in the **Organizations** field. If you do not specify specific organizations, C1 will sync all organizations.
 
-   1. **Optional.** If you want to sync roles for only some enterprises, add the names of the enterprises in the **Enterprises to sync enterprise roles for** field.
+   1. **Optional.** If you want to sync roles for only some enterprises, add the names of the enterprises in the **Enterprises** field. A personal access token syncs those roles and cannot provision them.
 
    1. **Optional.** If you do not want to include archived repos in syncs, click to enable **Omit archived repositories**.
 
    1. **Optional.** For large organizations, click to enable **Optimize sync for large organizations**. This reduces API calls by using grant expansion for team-based repo access and skipping per-team detail fetches.
+
+   1. **Optional.** If you want to see when members were last active, click to enable **Sync user last activity**. See [Sync member last activity](#sync-member-last-activity) for requirements and limitations.
 </Step>
 <Step>
 If you're using a GitHub app to set up the connector:
 
    1. Click **GitHub app**.
 
-   1. In the **Instance URL** field, enter the URL of your GitHub Enterprise instance.
+   1. In the **Instance URL** field, enter the URL of your GitHub Enterprise instance. For GitHub Enterprise Cloud on `github.com`, enter `https://github.com` (the default). This field is required.
 
    1. Enter your app ID into the **GitHub app ID** field.
 
@@ -260,11 +291,13 @@ If you're using a GitHub app to set up the connector:
 
    1. In the **Organization** field, enter the name of the GitHub organization associated with the GitHub app. **You must enter a single organization name in this field or the connector configuration will fail.**
 
-   1. **Optional.** If you want to sync roles for only some enterprises, add the names of the enterprises in the **Enterprises to sync enterprise roles for** field.
+   1. **Optional.** To sync and provision the built-in Enterprise Owner role, enter the enterprise that owns the organization in the **Enterprises** field. The app must be installed on that enterprise account. See [Enterprise Owner provisioning](#enterprise-owner-provisioning).
 
    1. **Optional.** If you do not want to include archived repos in syncs, click to enable **Omit archived repositories**.
 
    1. **Optional.** For large organizations, click to enable **Optimize sync for large organizations**. This reduces API calls by using grant expansion for team-based repo access and skipping per-team detail fetches.
+
+   1. **Optional.** If you want to see when members were last active, click to enable **Sync user last activity**. See [Sync member last activity](#sync-member-last-activity) for requirements and limitations.
 </Step>
 <Step>
 Click **Save**.
@@ -279,6 +312,10 @@ The connector's label changes to **Syncing**, followed by **Connected**. You can
 
 <Tab title="Self-hosted">
 **Follow these instructions to use the GitHub Enterprise connector, hosted and run in your own environment.**
+
+### Resources
+
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-github-enterprise): For stable binaries (Windows/Linux/macOS) and container images.
 
 <Warning>
 Self-hosted deployment requires **baton-github-enterprise v0.0.4 or later**. Earlier versions fail to register with C1 when deployed in minimal container environments (for example, Debian Bookworm slim on Kubernetes) due to missing OS info fallbacks.
@@ -296,11 +333,7 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-Download the latest `baton-github-enterprise` binary from the [releases page](https://github.com/conductorone/baton-github-enterprise/releases), or install via Homebrew:
-
-```bash
-brew install conductorone/baton/baton conductorone/baton/baton-github-enterprise
-```
+Download the latest `baton-github-enterprise` binary from the [official connector registry](https://dist.conductorone.com/ConductorOne/baton-github-enterprise).
 </Step>
 <Step>
 Run the connector with the following environment variables:
@@ -323,9 +356,10 @@ baton-github-enterprise
 | `BATON_DIRECT_COLLABORATORS_ONLY` | Set to `true` to optimize sync for large organizations by reducing API calls (uses grant expansion for team-based repo access and skips per-team detail fetches). |
 | `BATON_PROVISIONING` | Set to `true` to enable provisioning and deprovisioning. |
 | `BATON_SYNC_SECRETS` | Set to `true` to sync secrets (API keys). |
+| `BATON_SYNC_LAST_ACTIVITY` | Set to `true` to see when members were last active. See [Sync member last activity](#sync-member-last-activity) for requirements and limitations. |
 </Step>
 <Step>
-The connector connects to your C1 tenant and begins syncing. Verify it appears as **Connected** in **Integrations** > **Connectors**.
+The connector connects to your C1 tenant and begins syncing. Verify it appears as **Connected** in **Apps** > **Connectors**.
 </Step>
 </Steps>
 
@@ -333,7 +367,7 @@ The connector connects to your C1 tenant and begins syncing. Verify it appears a
 
 <Steps>
 <Step>
-Download the latest `baton-github-enterprise` binary from the [releases page](https://github.com/conductorone/baton-github-enterprise/releases).
+Download the latest `baton-github-enterprise` binary from the [official connector registry](https://dist.conductorone.com/ConductorOne/baton-github-enterprise).
 </Step>
 <Step>
 Run the connector with the following environment variables:
@@ -359,10 +393,11 @@ baton-github-enterprise \
 | `--enterprises` | Comma-separated list of enterprises to sync enterprise roles for. |
 | `--omit-archived-repositories` | Exclude archived repositories from syncs. |
 | `--direct-collaborators-only` | Optimize sync for large organizations by reducing API calls (uses grant expansion for team-based repo access and skips per-team detail fetches). |
+| `--sync-last-activity` | See when members were last active. See [Sync member last activity](#sync-member-last-activity) for requirements and limitations. |
 | `--provisioning` | Enable provisioning and deprovisioning. |
 </Step>
 <Step>
-The connector connects to your C1 tenant and begins syncing. Verify it appears as **Connected** in **Integrations** > **Connectors**.
+The connector connects to your C1 tenant and begins syncing. Verify it appears as **Connected** in **Apps** > **Connectors**.
 </Step>
 </Steps>
 
@@ -384,6 +419,30 @@ When deploying on Kubernetes with a minimal base image (for example, Debian slim
 </Tip>
 </Tab>
 </Tabs>
+
+## Sync member last activity
+
+You can enable **Sync user last activity** to have C1 show, for each member, the most recent recorded action across all synced organizations (for example, changing an organization or repository setting, creating or deleting a repository, or adding someone to a team). This appears on the member's profile in C1 alongside their other access details.
+
+**Requirements:**
+
+- **Personal access token:** the token must have the **read:audit_log** scope, and permission to view each organization's audit log (typically an organization owner).
+- **GitHub App:** the app must have the **Organization permissions > Administration: Read-only access** permission. If you followed the GitHub App setup instructions above, this is already granted (it's also required for SAML/SSO detection), so no extra permission needs to be added.
+
+<Warning>
+**Enabling the config option alone is not enough.** After you enable **Sync user last activity** (or set `--sync-last-activity` / `BATON_SYNC_LAST_ACTIVITY=true`) and save the connector, go to the connector's **Capabilities & configuration** page in C1 and confirm the **GitHub Activity** resource type is enabled for sync — it will show up in the resource list as available, but disabled, until you manually enable it.
+
+</Warning>
+
+**What "last activity" means:** This is not necessarily a login timestamp. GitHub's audit log only records actions members take, not every time someone signs in or browses the product. Because of this, C1 shows the most recent recorded action for a member, whatever that action was, as a best-effort signal of when they were last active. A member who only reads or browses without taking any recorded action won't show a last-activity date, even if they use GitHub regularly.
+
+**What is not counted:** The organization audit log records administrative events, not content activity. Writing an issue or pull request comment and reviewing code are not recorded there, so neither produces a last-activity date. An organization whose members write and review code but administer nothing may therefore show no last-activity dates at all.
+
+To keep this fast on large organizations, raw Git operations (pushes, fetches, and clones done via `git` rather than the website or API) are not counted toward last activity — only web and API actions are. Combined with the point above, this means a member whose work is limited to writing and reviewing code won't show a last-activity date, even though they're actively using GitHub.
+
+If a member has never taken a recorded action, or if the connector can't reach an organization's audit log for any reason (for example, a missing scope or a plan without audit log access), C1 simply won't show a last-activity date for that member — this does not affect the rest of the sync.
+
+Activity is delivered as an ongoing background feed rather than as part of each full sync, so it may take a little time after enabling this option before last-activity dates first appear, and dates update continuously afterward rather than only at sync time.
 
 ## Troubleshooting
 

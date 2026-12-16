@@ -8,27 +8,70 @@ sidebarTitle: "Google Cloud Platform with Google Workspace"
 
 ## Capabilities
 
-| Resource                            | Sync                  | Provision             |
-| :--- | :--- | :--- |
-| Accounts                            | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                       |
-| Groups                              | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Folders                             | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Roles                               | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Projects                            | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Organizations                       | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                       |
-| Workforce Identity pools\*          | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                       |
-| Workforce Identity pool providers\* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                       |
-| Secrets - API keys                  | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                       |
-| Secrets - Service account keys      | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                       |
-| Secrets - Secret Manager secrets    | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Buckets                             | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| IAM Role Assignments\*\*            | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Resource                            | Sync                                                          | Provision                                                     |
+| :---------------------------------- | :------------------------------------------------------------ | :------------------------------------------------------------ |
+| Accounts                            | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |                                                               |
+| Groups                              | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Folders                             | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Roles                               | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Projects                            | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Organizations                       | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |                                                               |
+| Workforce Identity pools\*          | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Workforce Identity pool providers\* | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |                                                               |
+| Secrets - API keys                  | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |                                                               |
+| Secrets - Service account keys      | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |                                                               |
+| Secrets - Secret Manager secrets    | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Buckets                             | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| IAM Role Assignments\*\*            | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
 
 \*Workforce Identity Federation support is optional and must be configured when you set up the connector.
 
-\*\*IAM Role Assignments use the Sparse ACL (RBAC) model. This resource type is opt-in and requires enabling the **Use RBAC** option when configuring the connector. When enabled, IAM role assignments are synced as scope binding resources instead of flat grants on projects, folders, and organizations.
+<Note>
+**What Workforce Identity provisioning covers.** Entitlements on a Workforce Identity pool are the administrative roles bound on the pool itself — who may manage the pool and its providers. Reading them requires `iam.workforcePools.getIamPolicy`, and granting or revoking them additionally requires `iam.workforcePools.setIamPolicy`. The three roles GCP predefines for this (`roles/iam.workforcePoolAdmin`, `roles/iam.workforcePoolEditor`, `roles/iam.workforcePoolViewer`) always appear as entitlements, so a newly created pool can be administered from C1 straight away, and any other role the pool binds appears alongside them. C1 shows who holds each of those roles, including principals GCP grants only while an IAM condition holds. Granting a pool role writes an unconditional binding. If the principal also holds that role under a condition — either by itself or alongside an unconditional binding — C1 refuses the revoke before making any policy change. Remove the conditional binding in GCP, then retry the revoke in C1 to remove any remaining unconditional binding.
+
+Separately, federated identities can be granted and revoked IAM roles on organizations, folders, projects, buckets, and secrets. The connector writes the appropriate GCP principal for each shape — `principal://…/subject/…` for a single user, and `principalSet://…/group/…`, `principalSet://…/attribute.NAME/…` or `principalSet://…/*` for the set-based bindings. Across these resource roles and the pool administrative roles above, when a Shared identity source matches the same identity through more than one workforce pool, C1 refuses a revoke that would remove only one binding and leave the matched identity's access in place through another pool. Remove the duplicate binding in GCP, sync the connector, and retry the revoke.
+
+Granting access to a **federated group** must be done in GCP. GCP identifies such a group by the value its provider asserts in the `google.groups` claim, which varies by identity provider and cannot be derived from the group itself, so the connector refuses the grant rather than writing a binding that would match no one. Once the `principalSet://…/group/…` binding exists in GCP, the connector syncs it and can revoke it. With a **Shared identity source** configured, C1 matches the asserted group to the group from that source and shows the binding's inherited IAM access for its members in Inventory and access reviews. Configure the Shared identity source when you enable Workforce Identity Federation so group-derived access includes those members. Without it, C1 still shows access held by the federated group binding itself.
+
+Bindings that address an **open-ended set** of identities — `principalSet://…/attribute.NAME/…` and `principalSet://…/*` — are synced as read-only. C1 shows them against every identity they match, so removing the binding to revoke one person would cut access for everyone matching it; the connector refuses that revoke instead of performing it. Remove those bindings in GCP directly. Subject and group bindings revoke normally, since each maps to exactly one identity or one group.
+
+**Pool membership itself cannot be provisioned.** GCP exposes no API to add or remove identities from a Workforce Identity pool — subjects and groups come from the identity provider's assertion at sign-in. To change who reaches Google Cloud through a pool, manage the user or group in the upstream IdP (for example, in Microsoft Entra ID or Okta) and govern it in C1 through that connector, using the pool's `principalSet://…/group/…` bindings for the mapping.
+
+**Pools and providers have a lifecycle of their own.** A pool can be created under an organization and deleted; a provider can be deleted from its pool. Deleting either is a soft delete: it stops authenticating immediately, but GCP keeps the record for 30 days, during which it can be restored in GCP and its ID cannot be reused. Deleting a pool cuts off every identity that signs in through it, not just one person's access. Creating a **provider** is not offered: GCP requires the provider's full OIDC or SAML configuration (issuer URI and client ID/secret, or the identity provider's SAML metadata, plus the attribute mapping), which is not part of what C1 sends when it creates a resource, so it must be created in GCP. Providers hold no IAM policy of their own, so they have no entitlements or grants either way.
+
+</Note>
+
+\*\*IAM Role Assignments use the RBAC model. This resource type is opt-in and requires enabling the **Cloud Infrastructure Access: Use RBAC** option when configuring the connector. When enabled, IAM role assignments are synced as scope binding resources instead of flat grants on projects, folders, and organizations.
+
+With RBAC enabled, the Roles resource holds every role bound on a synced organization, folder, or project. Predefined roles and organization custom roles appear once under the organization, wherever they are bound. Project custom roles appear under the project that defines them. When **Always sync custom roles** is also enabled, each synced project's unbound custom roles are synced too. A project custom role listed in **Role IDs to always sync** is skipped when its project is not synced, and appears under the organization when its project is outside the organization.
+
+<Note>
+  GCP IAM bindings can carry a **condition** (a CEL expression that GCP
+  evaluates at request time, e.g. to grant access only during a time window or
+  only for resources with a certain tag). On organizations, folders, and
+  projects, both the flat-grants model and the IAM Role Assignments model show a
+  conditional binding as access held, so a grant there can represent access GCP
+  applies only while its condition holds — check the binding in GCP (Console or
+  `gcloud`) when its exact, currently-in-effect state matters. On Workforce
+  Identity pools, C1 also shows condition-scoped administrative access as the
+  recovered role held, matching organizations, folders, and projects — check the
+  binding in GCP when its currently-in-effect state matters. A pool Grant or
+  Revoke rewrites the full policy after a GCP read that omits the CEL
+  expression, so the connector cannot guarantee that an existing pool condition
+  will be preserved by an otherwise unrelated provisioning operation.
+</Note>
+
+<Warning>
+**Revoking conditional access on an organization, folder, or project deletes the condition.** A condition is stored on the IAM binding itself, and GCP does not allow a binding with no members. So when a revoke removes the last member of a conditional binding, GCP deletes the binding and its CEL expression along with it — the same thing `gcloud remove-iam-policy-binding` does.
+
+The connector logs the full expression at `WARN` when this happens, so the connector logs are where the expression survives and can be recovered from. If a conditional binding's CEL expression is something you need to keep, revoke that access directly in GCP rather than through C1, or ensure the binding retains at least one other member.
+
+On both the IAM Role Assignments and flat-grants models, a grant writes an unconditional binding and never joins an existing conditional one, so a principal who already holds the role under a condition ends up with unconditional access. A revoke targets the role, so it removes the principal from every binding for that role, conditional ones included. After a revoke that deleted the last member of a conditional binding, a re-grant writes a new unconditional binding. Manage those bindings in GCP when conditions are part of how you control access to an organization, folder, or project.
+</Warning>
 
 [This connector can sync secrets](/product/admin/inventory) and display them on the **Inventory** page.
+
+[This connector syncs non-human identities](/product/admin/nhi) and displays them on the **Identities overview** dashboard.
 
 ## Gather Google Cloud Platform with Google Workspace credentials
 
@@ -91,7 +134,10 @@ Search for each of the following APIs and click **Enable**:
 Complete this section only if you want the connector to sync secrets (API keys, service account keys, Secret Manager secrets) or Cloud Storage buckets.
 
 <Warning>
-Secrets and bucket permissions are configured per project in GCP. If the connector is not filtering by project and the service account doesn't have permissions across all projects, the sync will fail. We recommend using the **Project IDs** filter to explicitly specify which projects to sync.
+  Secrets and bucket permissions are configured per project in GCP. If the
+  connector is not filtering by project and the service account doesn't have
+  permissions across all projects, the sync will fail. We recommend using the
+  **Project IDs** filter to explicitly specify which projects to sync.
 </Warning>
 
 **Required organization-level role:**
@@ -102,10 +148,10 @@ Grant the service account the `roles/cloudasset.viewer` role at the organization
 
 Enable these APIs for each project you want to sync (or only for the projects specified in the **Project IDs** filter):
 
-* Secrets - API Keys: **API Keys API**
-* Secrets - Service account keys: **IAM API**
-* Secrets - Secret Manager secrets: **Secret Manager API**
-* Buckets: **Cloud Storage API**
+- Secrets - API Keys: **API Keys API**
+- Secrets - Service account keys: **IAM API**
+- Secrets - Secret Manager secrets: **Secret Manager API**
+- Buckets: **Cloud Storage API**
 
 ### Create a service account
 
@@ -151,6 +197,10 @@ secretmanager.secrets.list
 secretmanager.secrets.getIamPolicy
 storage.buckets.list
 storage.buckets.getIamPolicy
+iam.workforcePools.list
+iam.workforcePools.getIamPolicy
+iam.workforcePoolProviders.get
+iam.workforcePoolProviders.list
 ```
 
 To also provision access (READ/WRITE), add these permissions to the role:
@@ -161,7 +211,28 @@ resourcemanager.organizations.setIamPolicy
 resourcemanager.projects.setIamPolicy
 secretmanager.secrets.setIamPolicy
 storage.buckets.setIamPolicy
+iam.workforcePools.setIamPolicy
+iam.workforcePools.create
+iam.workforcePools.get
+iam.workforcePools.delete
+iam.workforcePoolProviders.delete
+iam.serviceAccountKeys.create
+iam.serviceAccountKeys.delete
 ```
+
+The `iam.workforcePool*` permissions are only needed when Workforce Identity Federation is enabled. `iam.workforcePools.getIamPolicy` belongs to the READ set because the pool's own allow policy is what the connector reads to sync pool entitlements and grants — without it the sync fails rather than returning an empty pool. `iam.workforcePools.setIamPolicy` is only needed to grant and revoke those administrative roles. `iam.workforcePools.create`, `iam.workforcePools.delete` and `iam.workforcePoolProviders.delete` are only needed to create or delete the pools and providers themselves, and `iam.workforcePools.get` goes with them because creating or deleting a pool reads it back to confirm the result. Leave all four out to keep the connector able to govern access without being able to change the federation setup.
+
+<Warning>
+  **If you already had Workforce Identity Federation enabled, add
+  `iam.workforcePools.getIamPolicy` to the role before upgrading.** Earlier
+  versions synced pools without reading their allow policy; the connector now
+  reads it on every sync to produce each pool's entitlements and grants. Without
+  the permission the sync fails — deliberately, because reporting an empty
+  policy instead would make C1 treat every pool grant it had already synced as
+  revoked. The error names the permission to add.
+</Warning>
+
+`iam.serviceAccountKeys.list` is required when service-account key secret sync is enabled. Credential issuance additionally requires `iam.serviceAccountKeys.create`, and revoking a synced or issued key additionally requires `iam.serviceAccountKeys.delete`.
 
 </Step>
 <Step>
@@ -264,6 +335,7 @@ To complete this task, you'll need:
 
 - The **Connector Administrator** or **Super Administrator** role in C1
 - Access to the set of Google Cloud Platform with Google Workspace credentials generated by following the instructions above
+
 </Warning>
 
 <Tabs>
@@ -272,28 +344,26 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Google Cloud Platform with Google Workspace** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Google Cloud Platform with Google Workspace connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-- Add the connector to a managed app (select from the list of existing managed apps)
-
-- Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
-
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -322,7 +392,7 @@ In the **Credentials (JSON)** area, click **Choose file** and upload the JSON ke
 <Step>
 **Optional.** Check the box to **Enable Workforce Identity Federation**, which allows the connector to sync Workforce Identity pools and pool providers.
 
-- If you want the connector to provision Workforce Identity pools, enter the relevant **Workforce Identity Pool ID** and **Workforce Identity Pool Provider ID** in the relevant fields.
+- Enter the **Workforce Identity Pool ID** and **Workforce Identity Pool Provider ID**. The connector reads the provider's `google.subject` attribute mapping to work out which identity provider claim to write when it grants a federated user access, so these must point at the pool and provider your users actually sign in through. Revoking a synced grant targets the pool recorded on the binding it was synced from. If a Shared identity source matches the same identity through multiple pools, the safeguard described above prevents removing only one binding while another keeps granting access.
 
 <Tip>
 If you enable Workforce Identity Federation, complete the **Shared identity source** configuration in the next step before finishing.
@@ -333,14 +403,14 @@ By default, the connector only syncs roles that are assigned to an IAM policy. T
 
     1. **Optional.** Check the box to **Always sync custom roles**.
 
-    1. **Optional.** In the **List of role IDs to always sync** field, enter a list of role IDs that should be synced. Be sure to enter role IDs, not role names.
+    1. **Optional.** In the **Role IDs to always sync** field, enter a list of role IDs that should be synced. Be sure to enter role IDs, not role names.
 
 </Step>
 <Step>
-**Optional.** Check the box to **Use RBAC (Sparse ACL)** to enable the RBAC model for IAM role assignments. When enabled, role assignments are synced as scope binding resources (IAM Role Assignments) instead of flat grants on projects, folders, and organizations. This also enables provisioning of IAM role assignments via the scope binding model.
+**Optional.** Check the box to **Cloud Infrastructure Access: Use RBAC** to enable the RBAC model for IAM role assignments. When enabled, role assignments are synced as scope binding resources (IAM Role Assignments) instead of flat grants on projects, folders, and organizations. This also enables provisioning of IAM role assignments via the scope binding model.
 
 <Note>
-Enabling this option changes how IAM access data is represented in C1. Flat grants on projects, folders, and organizations will no longer be synced — only the IAM Role Assignment resources will carry that data. Enable this only if your C1 configuration is set up to use the Sparse ACL model.
+Enabling this option changes how IAM access data is represented in C1. Flat grants on projects, folders, and organizations will no longer be synced — only the IAM Role Assignment resources will carry that data. Enable this only if your C1 configuration is set up to use the RBAC model.
 </Note>
 </Step>
 <Step>
@@ -373,33 +443,32 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-google-cloud-platform): For stable binaries (Windows/Linux/macOS) and container images.
+- [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-google-cloud-platform): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new Google Cloud Platform with Google Workspace connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Google Cloud Platform with Google Workspace connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   * Add the connector to a managed app (select from the list of existing managed apps)
-
-   * Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -408,6 +477,7 @@ In the **Settings** area of the page, click **Edit**.
 Click **Rotate** to generate a new Client ID and Secret.
 
 Carefully copy and save these credentials. We'll use them in Step 2.
+
 </Step>
 </Steps>
 
@@ -464,13 +534,13 @@ stringData:
   # Optional: Include to always sync specific roles (enter role IDs, not names)
   BATON_ALWAYS_SYNC_ROLES_FILTER: <comma-separated list of role IDs>
 
-  # Optional: include to use the Sparse ACL (RBAC) model for IAM role assignments.
+  # Optional: include to use the RBAC model for IAM role assignments.
   # When enabled, role assignments are synced as scope binding resources instead of
   # flat grants on projects, folders, and organizations.
   BATON_USE_RBAC: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -494,26 +564,30 @@ spec:
         baton-app: google-cloud-platform
     spec:
       containers:
-      - name: baton-google-cloud-platform
-        image: public.ecr.aws/conductorone/baton-google-cloud-platform:latest
-        imagePullPolicy: IfNotPresent
-        env:
-        - name: BATON_HOST_ID
-          value: baton-google-cloud-platform
-        envFrom:
-        - secretRef:
-            name: baton-google-cloud-platform-secrets
+        - name: baton-google-cloud-platform
+          image: public.ecr.aws/conductorone/baton-google-cloud-platform:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: BATON_HOST_ID
+              value: baton-google-cloud-platform
+          envFrom:
+            - secretRef:
+                name: baton-google-cloud-platform-secrets
 ```
 
 ### Step 3: Deploy the connector
 
 <Steps>
-<Step>
-Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
-</Step>
-<Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Google Cloud Platform with Google Workspace connector to. Data should be found on the **Entitlements** and **Accounts** tabs.
-</Step>
+  <Step>
+    Create a namespace in which to run C1 connectors (if desired), then apply
+    the secret config and deployment config files.
+  </Step>
+  <Step>
+    Check that the connector data uploaded correctly. In C1, click **Apps**. On
+    the **Applications** tab, locate and click the name of the application you
+    added the Google Cloud Platform with Google Workspace connector to. Data
+    should be found on the **Entitlements** and **Accounts** tabs.
+  </Step>
 </Steps>
 
 **Done.** Your Google Cloud Platform with Google Workspace connector is now pulling access data into C1.

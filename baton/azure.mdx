@@ -15,11 +15,15 @@ The Microsoft Azure connector uses the [Cloud Infrastructure Access](/product/ad
 | Accounts | <Icon icon="circle-info" /> |  |
 | Groups | <Icon icon="circle-info" /> |  |
 | Managed identities | <Icon icon="circle-info" /> |  |
+| Enterprise applications | <Icon icon="circle-info" /> |  |
 | Azure roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Tenant root | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Management groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 | Resource groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 | Subscriptions | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Azure resources (opt-in) | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 
-<Icon icon="circle-info" /> This connector pulls account, group, and managed identity information from the Entra ID connector. You'll configure this relationship when setting up the connector.
+<Icon icon="circle-info" /> This connector pulls account, group, managed identity, and enterprise application information from the Entra ID connector. You'll configure this relationship when setting up the connector.
 
 ## Gather Azure credentials
 
@@ -68,6 +72,10 @@ The client secret is generated. Carefully copy and save the **Secret Value**.
 
 Repeat this process for each subscription you want to sync to C1. Alternately, you can grant a Management Group scope encompassing all the desired subscriptions.
 
+<Note>
+Management groups are listed on every sync run, regardless of whether any role assignment references one. If the connector's credentials only have **Reader** at the subscription level, that listing is denied and the whole sync fails -- it does not degrade gracefully. Grant **Reader** at the Management Group scope too (instead of, or in addition to, at each subscription below it).
+</Note>
+
 <Steps>
 <Step>
 In the Azure portal's search bar, type "Subscriptions" and select the relevant Azure subscription.
@@ -103,7 +111,141 @@ Click **Review + assign** at the bottom.
 </Step>
 </Steps>
 
+### Grant access to provision tenant root scoped role assignments (optional)
+
+If you need C1 to provision role assignments at the Azure **tenant root scope** (`/`) — that is, role assignments that appear as **"Root (inherited)"** throughout your Azure hierarchy — the app requires an additional **User Access Administrator** assignment at that scope.
+
+<Note>
+The **Tenant Root Group** visible in the Azure Portal is a management group, not the actual tenant root scope. Role assignments made there will not grant the necessary permission. This setup must be done using the Azure CLI.
+</Note>
+
+<Warning>
+A user with the **Global Administrator** permission in Azure must perform this task.
+</Warning>
+
+<Steps>
+<Step>
+Elevate the Global Administrator's own access to the tenant root scope. Run the following command using the Azure CLI:
+
+```sh
+az rest --method POST \
+  --url "https://management.azure.com/providers/Microsoft.Authorization/elevateAccess?api-version=2016-07-01"
+```
+</Step>
+<Step>
+Assign the **User Access Administrator** role to your app at the tenant root scope. Replace `<app-object-id>` with the **Object ID** of your Entra app registration (found in Entra ID → App registrations → your app → Overview):
+
+```sh
+az role assignment create \
+  --role "User Access Administrator" \
+  --assignee-object-id "<app-object-id>" \
+  --assignee-principal-type ServicePrincipal \
+  --scope "/"
+```
+</Step>
+<Step>
+Revoke the Global Administrator's temporary elevated access using one of the following methods:
+
+   **Option A — Azure Portal:** Navigate to **Microsoft Entra ID** → **Properties**, set **Access management for Azure resources** back to **No**, and click **Save**.
+
+   **Option B — Azure CLI:**
+   ```sh
+   az rest --method DELETE \
+     --url "https://management.azure.com/providers/Microsoft.Authorization/elevateAccess?api-version=2016-07-01"
+   ```
+</Step>
+</Steps>
+
+To remove this permission from the app in the future:
+
+```sh
+az role assignment delete \
+  --role "User Access Administrator" \
+  --assignee "<app-object-id>" \
+  --scope "/"
+```
+
 **Done.** Next, move on to the connector configuration instructions.
+
+### Optional configuration
+
+Three additional settings are available in the connector's configuration form:
+
+- **Azure cloud** — the Azure cloud environment to connect to: `public` (default), `usgovernment`, or `china`. This is the only way to point the connector at the US Government or China clouds instead of the public Azure cloud.
+- **Skip roles with no assignments** — when enabled, only Azure roles with at least one active assignment are synced, instead of every role definition in scope.
+- **Sync sub-resources** — which kinds of nested sub-resource to sync. Leave empty to sync none. Sub-resources are not a separate resource type: each one is synced as an **Azure resource**, nested under the Azure resource that owns it.
+
+<Note>
+**Sync sub-resources only has an effect if the Azure resources resource type is enabled.**
+
+Sub-resources are synced as children of the Azure resources that own them — a blob container is
+synced under its storage account. If Azure resources are not being synced, there are no parents
+to sync them under, and enabling this setting does nothing.
+</Note>
+
+#### Supported sub-resource types
+
+Each value below is a scope Azure documents as directly role-assignable. Everything listed here
+syncs as an Azure resource — the values select which kinds are included, not which resource types
+exist. Select only the ones you need: **on every sync, each selected value costs extra API calls
+to list the sub-resources in each parent resource.** Parents with many sub-resources, such as a
+storage account with thousands of blob containers, can noticeably lengthen the sync.
+
+Role assignments for Azure resources and sub-resources are read once per subscription, not once
+per resource. The connector instead reads them resource by resource, which is much slower when
+there are many sub-resources, in two cases:
+
+- The connector's credentials cannot list role assignments for the whole subscription. Granting
+  **Reader** at the subscription level, as described above, avoids this.
+- Azure returns more role assignments for the subscription than its limits allow. This is not
+  expected; the connector logs a warning if it happens.
+
+| Value | Syncs, as an Azure resource | Nested under |
+| :--- | :--- | :--- |
+| `blob_containers` | Blob containers | Storage accounts |
+| `storage_queues` | Storage queues | Storage accounts |
+| `storage_tables` | Storage tables | Storage accounts |
+| `service_bus_queues` | Service Bus queues | Service Bus namespaces |
+| `service_bus_topics` | Service Bus topics | Service Bus namespaces |
+| `event_hubs` | Event hubs | Event Hubs namespaces |
+| `subnets` | Subnets | Virtual networks |
+
+Some storage accounts cannot contain every type above. Legacy **BlobStorage** accounts and premium
+**BlockBlobStorage** accounts have no queues or tables, and disabled storage accounts cannot be
+read. The connector skips those types for those accounts and the sync continues.
+
+Not currently supported: Key Vault secrets, keys and certificates (listing them requires a Key
+Vault data-plane connection, which is separate from the Azure Resource Manager access this
+connector uses), Azure Files shares, Service Bus topic subscriptions, and Event Hubs consumer
+groups.
+
+#### Why sync sub-resources
+
+Azure allows a role to be assigned directly at a sub-resource scope. A common example is granting
+`Storage Blob Data Contributor` on a single blob container rather than on the whole storage
+account:
+
+```
+/subscriptions/{id}/resourceGroups/{rg}/providers/Microsoft.Storage/storageAccounts/{account}/blobServices/default/containers/{container}
+```
+
+Assignments made at those scopes are only visible in C1 if the sub-resource itself is synced.
+With this setting disabled, access granted on an individual container does not appear anywhere,
+even though the storage account above it syncs normally.
+
+The trade-off is the API cost described above, which is why nothing is selected by default and
+why the types are chosen individually rather than with a single on/off switch.
+
+<Note>
+The connector skips a parent that does not offer the sub-resource at all — a disabled storage
+account, or a Premium account with no queue or table service — and continues syncing everything
+else. A request the service rejects outright fails the sync.
+
+Azure answers a sub-resource list that your credential may not read with an empty result rather
+than with an error, so the connector cannot tell it apart from a parent that genuinely has no
+children. Grant the Reader role at the scopes you sync, as described above. A credential narrowed
+below Reader can produce a sync that succeeds while reporting fewer sub-resources than exist.
+</Note>
 
 ## Configure the Azure connector
 
@@ -121,25 +263,26 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Azure** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Azure connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-   * Add the connector to a managed app (select from the list of existing managed apps)
-   * Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -160,8 +303,9 @@ Click **Save**.
 Finally, tell the connector where to find the identities that will be used for this app in C1.
    1. In the **Shared identity source** area of the page, click **Edit**.
    2. Select your Entra connector.
-   3. **Optional.** Limit the identities pulled from the connector you selected to only those with a certain entitlement by setting the entitlement.
-   4. Click **Save**.
+   3. Under **Only import identities of type**, select **Users**, **Groups**, and **Apps**. Azure reports both managed identities and enterprise applications as service principals, so role assignments held by an enterprise application only resolve when **Apps** is selected.
+   4. **Optional.** Limit the identities pulled from the connector you selected to only those with a certain entitlement by setting the entitlement.
+   5. Click **Save**.
 </Step>
 <Step>
 The connector's label changes to **Syncing**, followed by **Connected**. You can view the logs to ensure that information is syncing.
@@ -179,33 +323,32 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-azure): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-azure): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new Azure connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Azure connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   * Add the connector to a managed app (select from the list of existing managed apps)
-
-   * Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -236,18 +379,21 @@ stringData:
   BATON_CLIENT_SECRET: <C1 client secret>
   
   # Azure credentials
-  BATON_ENTRA_CLIENT_ID: <Azure application (client) ID>
-  BATON_ENTRA_CLIENT_SECRET: <Azure client secret>
-  BATON_ENTRA_TENANT_ID: <Azure directory (tenant) ID>
-  BATON_EXTERNAL_SYNC_MODE: true
+  BATON_AZURE_CLIENT_ID: <Azure application (client) ID>
+  BATON_AZURE_CLIENT_SECRET: <Azure client secret>
+  BATON_AZURE_TENANT_ID: <Azure directory (tenant) ID>
+
+  # External identities. Users, groups and service principals come from a
+  # Microsoft Entra bundle; role assignments resolve their principals from it.
   BATON_EXTERNAL_RESOURCE_C1Z: <The path to the c1z file to sync external Baton resources with>
+  BATON_EXTERNAL_RESOURCE_TRAITS: user,group,app
   BATON_EXTERNAL_RESOURCE_ENTITLEMENT_ID_FILTER: <Optional. The entitlement that external users, groups must have access to sync external Baton resources>
 
   # Optional: include if you want C1 to provision access using this connector
   BATON_PROVISIONING: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -272,7 +418,7 @@ spec:
     spec:
       containers:
       - name: baton-microsoft-azure
-        image: public.ecr.aws/conductorone/baton-microsoft-azure:latest
+        image: public.ecr.aws/conductorone/baton-azure:latest
         imagePullPolicy: IfNotPresent
         env:
         - name: BATON_HOST_ID
@@ -289,7 +435,7 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Azure connector to. Azure data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Azure connector to. Azure data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 
@@ -297,5 +443,3 @@ Check that the connector data uploaded correctly. In C1, click **Apps**. On the 
 
 </Tab>
 </Tabs>
-
-

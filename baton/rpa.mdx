@@ -1,0 +1,395 @@
+---
+title: "baton-rpa: Browser automation integration"
+og:title: "baton-rpa: Browser automation integration"
+description: "C1 provides identity governance for web applications that have no identity API. Baton RPA drives the application's own web UI from a declarative playbook, giving C1 unified visibility and governance over user access."
+og:description: "C1 provides identity governance for web applications that have no identity API. Baton RPA drives the application's own web UI from a declarative playbook, giving C1 unified visibility and governance over user access."
+sidebarTitle: "RPA authoring"
+---
+
+<Note>
+**Baton RPA is a connector framework, not a connector for a single application.** It syncs identity and access data from web applications that expose no IAM API — the data is read from the application's web UI, driven by a declarative YAML playbook. Each application gets its own playbook, and production connectors typically embed Baton RPA as a library rather than running this binary directly.
+
+If you are setting up a specific application, use that application's connector page. This page documents the framework itself.
+</Note>
+
+## Capabilities
+
+{/* AUTO-GENERATED:START - capabilities
+     Generated from baton_capabilities.json. Do not edit manually. */}
+
+Baton RPA declares no compiled-in resource types. The resource types it syncs are defined by the playbook passed to the connector, so its capabilities are determined per playbook rather than per build.
+
+{/* AUTO-GENERATED:END - capabilities */}
+
+A playbook can map extracted data to any of the following resource types:
+
+| Resource | Sync | Provision |
+| :--- | :--- | :--- |
+| Accounts | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | |
+| Groups | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | |
+| Roles | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | |
+| Apps | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | |
+
+**Notes:**
+
+- Baton RPA is sync-only. It does not provision or deprovision access, and it does not support account provisioning.
+- Which of the resource types above appear in a given sync depends entirely on the playbook. A playbook that only lists users produces accounts and nothing else.
+- Entitlements and grants are produced from the playbook's grant extraction and CEL mappings.
+
+## Understanding playbooks
+
+A playbook is a YAML file that tells the connector how to authenticate to the application and how to extract each resource type. It has two parts:
+
+- **`connect`**: the login flow (password, SSO, TOTP) and browser settings. Baton RPA signs in once, then reuses the session.
+- **`resource_types`**: for each resource type, how to reach the data and how to map it to C1 resources using [CEL](https://github.com/google/cel-spec) expressions.
+
+Extraction uses one of three strategies, chosen per resource type:
+
+| Strategy | When to use | Browser exposure |
+| :--- | :--- | :--- |
+| Browser auth plus HTTP | The application is a single-page app with discoverable API endpoints. This is the recommended strategy. | Login only |
+| DOM scraping | The application is a server-rendered admin panel with no usable endpoints. | The entire sync |
+| JavaScript extraction | The application holds its data in client-side state with no REST API. | Page load and script execution |
+
+## Build a playbook with an AI agent
+
+Instead of writing a playbook by hand, have a local coding agent such as Claude Code write it. The `baton-rpa` binary includes an [MCP](https://modelcontextprotocol.io/) server, `baton-rpa mcp`, that gives the agent the tools to explore the application, write the playbook, and test it. You only sign in to the application.
+
+<Warning>
+Never give your password, API key, or session cookie to the agent. Type credentials only into the browser window the agent opens, where the agent can't see them.
+</Warning>
+
+<Steps>
+  <Step>
+    Install Google Chrome or Chromium:
+
+    ```bash
+    brew install --cask chromium        # macOS (or: brew install --cask google-chrome)
+    # apt-get install -y chromium       # Debian/Ubuntu
+    ```
+  </Step>
+
+  <Step>
+    Download the `baton-rpa` binary for your platform from the [C1 distribution center](https://dist.conductorone.com/ConductorOne/baton-rpa). The MCP server needs v0.0.9 or later.
+  </Step>
+
+  <Step>
+    Register the MCP server with your agent. For Claude Code:
+
+    ```bash
+    claude mcp add --transport stdio baton-rpa -- /path/to/baton-rpa mcp
+    ```
+
+    For other MCP clients, add a stdio server whose command is the path to `baton-rpa` and whose argument is `mcp`.
+  </Step>
+
+  <Step>
+    **Optional.** Point Baton RPA at a specific browser instead of the auto-detected one. Export the path before you start the agent so the MCP server inherits it. Syncs use it too:
+
+    ```bash
+    export BATON_RPA_CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"   # macOS
+    # export BATON_RPA_CHROME_PATH=/usr/bin/chromium                                           # Linux
+    ```
+
+    Some applications reject the auto-detected Chromium as out of date. If the login page is blank or asks you to update your browser, set `BATON_RPA_CHROME_PATH` to Google Chrome as shown above, or ask the agent to use it.
+  </Step>
+
+  <Step>
+    Start the agent in a folder where it can save the playbook, and give it the application's login URL:
+
+    ```text
+    build https://login.example.com/
+    ```
+
+    The agent opens a browser window on that page.
+  </Step>
+
+  <Step>
+    Sign in to the application in that browser window, completing any MFA or SSO prompts. Use an admin account, so the agent can see every user, group, and role.
+  </Step>
+
+  <Step>
+    When you reach the application's home or admin page, tell the agent:
+
+    ```text
+    I've logged in
+    ```
+
+    The agent works in your signed-in session. It finds the pages and API calls that list users, groups, and roles, writes the playbook YAML file, validates it, and test-extracts data with it. When it's done, it closes the browser and reports what it built and what it couldn't verify.
+  </Step>
+
+  <Step>
+    Set your credentials in your shell so the agent never sees them. The variable names are listed at the top of the playbook. This example uses `EXAMPLE_EMAIL` and `EXAMPLE_PASSWORD`:
+
+    ```bash
+    read "EXAMPLE_EMAIL?Email: "; export EXAMPLE_EMAIL
+    read -s "EXAMPLE_PASSWORD?Password: "; echo; export EXAMPLE_PASSWORD
+    ```
+
+    These `read` commands are for zsh, the macOS default shell. In bash, use `read -p "Email: " EXAMPLE_EMAIL` and `read -s -p "Password: " EXAMPLE_PASSWORD`.
+  </Step>
+
+  <Step>
+    Install the [`baton` CLI](/developer/intro#understand-the-tools), which you use to inspect the sync output:
+
+    ```bash
+    brew install conductorone/baton/baton
+    ```
+  </Step>
+
+  <Step>
+    Run a full sync with your own credentials and check the results. The agent's tests reuse your signed-in browser, so they never run the playbook's login steps. This sync does. In the first command, `playbook.yaml` stands for the playbook the agent wrote:
+
+    ```bash
+    /path/to/baton-rpa --config-path playbook.yaml -f example.c1z
+
+    baton resources -f example.c1z
+    baton grants -f example.c1z
+    ```
+
+    Add `BATON_RPA_HEADLESS=false` to watch the browser, and `--log-level debug` for detailed logs. If the sync fails, paste the log into the agent and it will fix the playbook. Run the sync again until the resources and grants match what you see in the application.
+  </Step>
+</Steps>
+
+When the resources and grants match, the playbook is ready to use in a Baton RPA connector. To set one up, see [Configure the Baton RPA connector](#configure-the-baton-rpa-connector).
+
+## Gather application credentials
+
+<Warning>
+The credentials Baton RPA needs are the credentials of a user who can sign in to the target application's web UI and see its administrative pages. Grant that account the least privilege that still lets it view the user, group, and role lists you want to sync.
+</Warning>
+
+<Steps>
+  <Step>
+    Create or identify a dedicated service account in the target application.
+
+    Use a dedicated account rather than a person's account. The connector signs in as this account on every sync, and a person's account can be disabled, rotated, or challenged by step-up authentication without warning.
+  </Step>
+
+  <Step>
+    Grant the account read access to the administrative pages that list the data you want to sync — typically the users, groups, and roles pages.
+  </Step>
+
+  <Step>
+    Record the sign-in credentials the playbook's login flow needs. This varies by application, but is usually a username and password, plus a TOTP secret if the application enforces multi-factor authentication.
+  </Step>
+
+  <Step>
+    Have each credential ready to supply to the connector. The playbook references credentials by name, and the connector refuses to start if a referenced one is unset. A cloud-hosted connector takes them in the C1 connector configuration; a self-hosted connector takes them as environment variables with a `BATON_` prefix.
+  </Step>
+</Steps>
+
+## Configure the Baton RPA connector
+
+<Tabs>
+  <Tab title="Cloud-hosted">
+    Follow these instructions to use a built-in, no-code connector hosted by C1.
+
+    A cloud-hosted Baton RPA connector runs inside C1 and drives a browser hosted on AWS Bedrock AgentCore, so there is no Chromium or other infrastructure for you to run.
+
+    <Steps>
+      <Step>
+        In C1, navigate to **Integrations** > **Connectors** and click **Browse connectors**.
+      </Step>
+
+      <Step>
+        Search for **Baton RPA** and click **Add**.
+      </Step>
+
+      <Step>
+        Choose how to set up the new connector:
+
+        - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
+        - Add the connector to a managed app (select from the list of existing managed apps)
+        - Create a new managed app
+      </Step>
+
+      <Step>
+        Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
+
+        If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+      </Step>
+
+      <Step>
+        Click **Next**.
+      </Step>
+
+      <Step>
+        Upload your playbook YAML file to the connector's configuration.
+      </Step>
+
+      <Step>
+        Fill in the credentials the playbook references, such as the service account's username and password. C1 stores them encrypted and supplies them to the playbook at sync time.
+      </Step>
+
+      <Step>
+        Click **Save**.
+      </Step>
+
+      <Step>
+        The connector's label changes to **Syncing**, followed by **Connected**. You can view the logs to ensure that information is syncing.
+      </Step>
+    </Steps>
+
+    **Done.** Your Baton RPA connector is now pulling access data into C1.
+  </Tab>
+
+  <Tab title="Self-hosted">
+    Follow these instructions to use the [Baton RPA](https://dist.conductorone.com/ConductorOne/baton-rpa) connector, hosted and run in your own environment.
+
+    When running in service mode, a self-hosted connector maintains an ongoing connection with C1, automatically syncing and uploading data at regular intervals. This data is immediately available in the C1 UI for access reviews and access requests.
+
+    ### Step 1: Set up a new connector in C1
+
+    <Steps>
+      <Step>
+        In C1, navigate to **Integrations** > **Connectors** and click **Browse connectors**.
+      </Step>
+
+      <Step>
+        Search for **Baton** and click **Add**.
+      </Step>
+
+      <Step>
+        Choose how to set up the new connector:
+
+        - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
+        - Add the connector to a managed app (select from the list of existing managed apps)
+        - Create a new managed app
+      </Step>
+
+      <Step>
+        Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
+
+        If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+      </Step>
+
+      <Step>
+        Click **Next**.
+      </Step>
+
+      <Step>
+        Upload your playbook YAML file to the connector's configuration.
+      </Step>
+
+      <Step>
+        Fill in the credentials the playbook references, such as the service account's username and password.
+      </Step>
+    </Steps>
+
+    ### Step 2: Write the playbook
+
+    <Steps>
+      <Step>
+        Write a YAML playbook for the target application and make it available to the connector — mounted from a config map, baked into your image, or written to disk by your deployment.
+      </Step>
+
+      <Step>
+        Validate the playbook before deploying it:
+
+        ```bash
+        baton-rpa --config-path playbook.yaml
+        baton resources -f sync.c1z
+        baton grants -f sync.c1z
+        ```
+      </Step>
+    </Steps>
+
+    ### Step 3: Configure the connector
+
+    {/* AUTO-GENERATED:START - config-params
+         Generated from config_schema.json. Do not edit manually. */}
+
+    <Steps>
+      <Step>
+        Enter the required configuration:
+
+        - **config-path** (required): Path to the Baton RPA YAML playbook configuration file. Environment variable: `BATON_CONFIG_PATH`.
+        - **enable-agent-core**: Run the playbook against the AWS Bedrock AgentCore remote browser instead of launching Chromium locally. Environment variable: `BATON_ENABLE_AGENT_CORE`.
+      </Step>
+    </Steps>
+
+    {/* AUTO-GENERATED:END - config-params */}
+
+    Any variables the playbook references are supplied as additional `BATON_`-prefixed environment variables.
+
+    ### Step 4: Create Kubernetes configuration files
+
+    Create two Kubernetes manifest files for your Baton RPA connector deployment:
+
+    #### Secrets configuration
+
+    ```yaml expandable
+    # baton-rpa-secrets.yaml
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: baton-rpa-secrets
+    type: Opaque
+    stringData:
+      # C1 credentials
+      BATON_CLIENT_ID: <C1 client ID>
+      BATON_CLIENT_SECRET: <C1 client secret>
+
+      # Playbook location
+      BATON_CONFIG_PATH: /etc/baton-rpa/playbook.yaml
+
+      # Credentials referenced by the playbook
+      BATON_APP_USERNAME: <Service account username>
+      BATON_APP_PASSWORD: <Service account password>
+    ```
+
+    Run `--help` to see all available configuration flags and environment variables.
+
+    #### Deployment configuration
+
+    ```yaml expandable
+    # baton-rpa.yaml
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: baton-rpa
+      labels:
+        app: baton-rpa
+    spec:
+      selector:
+        matchLabels:
+          app: baton-rpa
+      template:
+        metadata:
+          labels:
+            app: baton-rpa
+            baton: true
+            baton-app: rpa
+        spec:
+          containers:
+          - name: baton-rpa
+            image: public.ecr.aws/conductorone/baton-rpa:latest
+            imagePullPolicy: IfNotPresent
+            env:
+            - name: BATON_HOST_ID
+              value: baton-rpa
+            envFrom:
+            - secretRef:
+                name: baton-rpa-secrets
+    ```
+
+    <Warning>
+    Browser automation is resource-hungry. Size the pod for Chromium — at least 2 GB of memory — and expect syncs to take minutes rather than seconds. To run without a local Chromium, set `BATON_ENABLE_AGENT_CORE=true` and provide AWS credentials in the standard credential chain; the connector then drives a browser hosted on AWS Bedrock AgentCore.
+    </Warning>
+
+    ### Step 5: Deploy the connector
+
+    <Steps>
+      <Step>
+        Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
+      </Step>
+
+      <Step>
+        Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Baton RPA connector to. The application's data should be found on the **Entitlements** and **Accounts** tabs.
+      </Step>
+    </Steps>
+
+    **Done.** Your Baton RPA connector is now pulling access data into C1.
+  </Tab>
+</Tabs>

@@ -1,8 +1,8 @@
 ---
 title: "Set up a Jamf connector"
 og:title: "Set up a Jamf connector"
-description: "ConductorOne provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with ConductorOne to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
-og:description: "ConductorOne provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with ConductorOne to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
+description: "C1 provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
+og:description: "C1 provides identity governance and just-in-time provisioning for Jamf Pro. Integrate your Jamf Pro instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision Jamf accounts."
 sidebarTitle: "Jamf"
 ---
 
@@ -15,36 +15,63 @@ The Jamf connector syncs the following resources:
 
 | Resource | Sync | Provision |
 | :--- | :--- | :--- |
-| Users | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> Create, Delete |
-| User Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> Create, Delete |
-| Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
-| User Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
-| Roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
-| Sites | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
-| Managed Devices | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Users | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| User Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| User Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Sites | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Managed Devices | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 
 {/* AUTO-GENERATED:END - capabilities */}
 
 **Notes:**
-- Jamf has two distinct account types: **Users** (directory users) and **User Accounts** (Jamf Pro console admins). The connector can only create **one** of these types per connector instance — set by the **Account Provisioning Target** configuration field. Deletion works for both types regardless of this setting.
-- Groups, User Groups, Roles, and Sites are synced for visibility (including membership) but are not provisionable — access changes to these resources must be made directly in Jamf Pro.
-- When creating a **User Account**, the `privilege_set` profile field sets its access level (`Administrator`, `Auditor`, `Enrollment Only`, or `Custom`). For `Custom`, at least one of `privileges_jss_objects`, `privileges_jss_settings`, `privileges_jss_actions`, `privileges_recon`, `privileges_casper_admin`, `privileges_casper_remote`, or `privileges_casper_imaging` must be set to a list of Jamf privilege names — Jamf validates these names server-side, not the connector.
+- **Users** and **User Accounts**: C1 creates only one of the two types per connector, chosen with the **Account Provisioning Target** configuration field. See [Account provisioning](#account-provisioning).
+- **User Groups**: Grant/Revoke adds or removes a Jamf user from a **static** User Group only — Smart User Groups are rejected.
+- **Sites**: Grant/Revoke is only supported for the `user` principal — a Jamf user's site membership is a true multi-valued list. `userGroup`/`userAccount`/`group` site membership remains sync-only.
+- **Managed Devices**: Grant/Revoke sets or clears a device's `assigned` user (computer or mobile device) — single-valued, so granting to a new user displaces whichever user was previously assigned. Every device exposes the `assigned` entitlement, including devices with no assignee. Computers use the Jamf Pro v4 computers-inventory API: Grant overwrites the assignee's username, name, email, position and phone with the new user's values (Jamf never auto-populates these for computers), and Revoke clears all five. Mobile devices take these fields from the directory user automatically — Grant only sets the username, and Revoke clears it (and everything Jamf derived from it) by clearing the username.
+- **Groups** (Jamf Pro admin account groups): Grant/Revoke a `userAccount` with **Group Access** only — a **Full** or **Site Access** account's rights come from its own privilege_set, not its groups, so Grant rejects adding one. For accounts C1 creates, set the **Access Level** account creation field to `Group Access`. Do not use Grant/Revoke on directory (LDAP) groups: their membership is managed by the directory and the connector does not detect them.
+- **Roles**: Grant/Revoke sets or clears a `userAccount` or `group`'s role — the three built-in privilege sets (`Administrator`, `Auditor`, `Enrollment Only`) and every individual privilege are grantable; `Custom` itself is not a role you grant directly. Revoke moves the principal to `Custom` with only the `Read License Information` privilege, which can't be revoked itself. Individual privileges can only be granted while the principal is already `Custom`: revoke the current set first, then grant the individual privileges. A principal with a built-in set already holds each of its privileges: granting one succeeds without a change, and revoking one fails with `its privilege set includes it; change the privilege set instead`. **Group Access** accounts are rejected for Role Grant/Revoke — assign the role to the group instead. Changing a **Full** or **Site Access** account's role removes it from any admin group it belonged to.
 
 <Note>
-**Managed Devices is opt-in.** This resource type is off by default so existing connectors keep working after upgrading. Enable it by selecting the **Managed Device** resource type in the connector's sync configuration. When enabled, the Jamf API role used by the connector must additionally have the **Read Computers** and **Read Mobile Devices** privileges, or the sync will fail.
+**Managed Devices is opt-in.** This resource type is off by default in C1 so existing connectors keep working after upgrading. Enable it by selecting the **Managed Device** resource type in the connector's sync configuration. Self-hosted connectors follow the same selection. A command-line run that isn't connected to C1 syncs it unless `--sync-resource-types`/`$BATON_SYNC_RESOURCE_TYPES` leaves it out. When enabled, the Jamf account used by the connector must additionally have the **Read Computers** and **Read Mobile Devices** privileges, or the sync will fail.
 </Note>
+
+Requires Jamf Pro 11.26.0 or later (Managed Devices: 11.30.0).
+
+## Account provisioning
+
+The Jamf connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
+
+Jamf has two account types, and each connector creates only one of them. Choose it with the **Account Provisioning Target** configuration field: `user` (the default) creates directory **Users**, and `userAccount` creates Jamf Pro console admins (**User Accounts**). Deprovisioning deletes either type, except the account the connector signs in with. New accounts are enabled. A User Account gets a random password; a User has no password.
+
+### Fields
+
+**Access Level** is required for a User Account. All other fields are optional.
+
+| Field | Account type | Values | If empty |
+| :--- | :--- | :--- | :--- |
+| **Full Name** | Both | Any text | Not set |
+| **Email** | Both | An email address | Not set |
+| **Access Level** | User Accounts | `"Full Access"` or `"Group Access"` | Required |
+
+- **Access Level** decides which grants work once the account exists: `Group Access` for an account that gets access from Jamf admin groups (grant the **Group** entitlement), `Full Access` for an account that gets roles or privileges (grant the **Role** entitlement).
+- Mappings are CEL expressions. To choose **Access Level** from what was requested, map it to `requested_entitlement.app_resource_type == "group" ? "Group Access" : "Full Access"` (`app_resource_type` is the requested resource type's name in lowercase). A fixed value keeps its quotes, for example `"Group Access"`.
+- **Access Level** is case-sensitive, and a missing or unknown value fails the request before it reaches Jamf.
+
+The privileges the connector's Jamf account needs are in [Jamf account privileges](#jamf-account-privileges). If Jamf rejects a request, the task shows Jamf's reason.
 
 ## Gather Jamf credentials 
 
 Configuring the connector requires you to pass in credentials generated in Jamf. Gather these credentials before you move on. 
 
 <Warning>
-A user the **Administrator** role in Jamf Pro must perform this task.
+A Jamf Pro user with the **Administrator** privilege set must perform this task.
 </Warning>
 
 ### (Optional) Create a service account
 
-The C1 Jamf Pro connector requires a username and password. If desired, you can set up a service account to be used for the connector.
+The C1 Jamf Pro connector authenticates with either a username and password or a Jamf Pro API client (see below). If desired, you can set up a service account to be used for the connector.
 
 <Steps>
 <Step>
@@ -55,7 +82,59 @@ Give the user you create full access to the Jamf Pro instance and the Administra
 </Step>
 </Steps>
 
+### (Optional) Create an API client
+
+Instead of a user account, the connector can authenticate with a Jamf Pro API client. See [API Roles and Clients](https://learn.jamf.com/bundle/jamf-pro-documentation-current/page/API_Roles_and_Clients.html) in the Jamf documentation.
+
+An API client can't hold the **Administrator** privilege set, even with every privilege, so it can't grant the `Administrator`, `Auditor` or `Enrollment Only` roles or add members to admin groups that use them. For those, authenticate with the username and password of an account that has the Administrator privilege set.
+
+<Steps>
+<Step>
+In Jamf Pro, go to **Settings** > **System** > **API roles and clients**.
+</Step>
+<Step>
+On the **API Roles** tab, create a role with the privileges listed in [Jamf account privileges](#jamf-account-privileges) for the capabilities you plan to use.
+</Step>
+<Step>
+On the **API Clients** tab, create a client, assign it the role, and enable it.
+</Step>
+<Step>
+Click **Generate client secret**, then copy the client ID and the client secret. Jamf shows the secret only once.
+</Step>
+</Steps>
+
 **Done.** Next, move on to the connector configuration instructions. 
+
+### Jamf account privileges
+
+The **Administrator** privilege set covers everything. For least privilege, grant:
+
+| Task | Privilege |
+|---|---|
+| Startup, config validation, token refresh | None — any enabled local Jamf Pro account or API client (every `Custom` set also keeps `Read License Information`) |
+| Sync users | `Read User` |
+| Sync user accounts and groups | `Read Accounts` |
+| Sync user groups | `Read Static User Groups`, `Read Smart User Groups` (Smart is only needed when smart groups exist — it's checked per group) |
+| Sync sites | `Read Sites`, `Read Accounts` |
+| Sync roles | `Read API Roles`, `Read Accounts` |
+| Sync managed devices (opt-in) | `Read Computers`, `Read Mobile Devices` |
+| Create/delete users | `Create User` and `Read User` (the connector reads the user back after creating); `Delete User` |
+| Create/delete user accounts | `Create Accounts` and `Read Accounts`; `Delete Accounts` |
+| Group Grant/Revoke (`userAccount` principal) | `Read Accounts`, `Update Accounts`, `Read Account Groups` |
+| Role Grant/Revoke (`userAccount`/`group` principal) | `Read Accounts`, `Update Accounts` (`Read API Roles` is not needed for writes) |
+| User Group Grant/Revoke (static group) | `Read Static User Groups`, `Update Static User Groups` |
+| Site Grant/Revoke (`user` principal) | `Read User`, `Update User` |
+| Managed Device Grant/Revoke | Computers: `Read Computers`, `Update Computers`, `Read User`. Mobile devices: `Read Mobile Devices`, `Update Mobile Devices`, `Read User`, plus `Assign Users to Mobile Devices` to Grant (clearing the assignee on Revoke doesn't need it) |
+
+`Read Accounts`/`Create Accounts`/`Update Accounts`/`Delete Accounts` cover both admin user accounts and admin groups; reading a group's members for Group Grant/Revoke needs `Read Account Groups`. Every write path reads the object first, so each `Update` privilege above needs its `Read` counterpart too.
+
+Without the Administrator privilege set, Jamf only lets an account or API client hand out privileges it holds itself:
+
+- Granting or revoking an `Administrator`, `Auditor` or `Enrollment Only` role, and adding or removing a member of a group that has one of them, need the Administrator privilege set, which an API client can't hold.
+- Changing a `Custom` account or group, including adding or removing a group member, needs every privilege it holds, including `Read License Information`, which every `Custom` set keeps.
+- Deleting an account needs neither.
+
+A missing privilege fails the sync or the operation with a permission error.
 
 ## Configure the Jamf connector
 
@@ -72,27 +151,26 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Jamf** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Jamf connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -102,12 +180,19 @@ Find the **Settings** area of the page and click **Edit**.
      Generated from config_schema.json. Do not edit manually. */}
 
 <Step>
-Enter the required configuration:
+Choose an authentication method and enter its fields:
 
-- **Instance URL**: The URL of your Jamf Pro instance.
-- **Username**: The username of the service account you created (or the username of a Jamf Pro user with Administrator permissions).
-- **Password**: The password associated with the username.
-- **Account Provisioning Target** (optional): Which Jamf account type ConductorOne should create when provisioning accounts — **user** (default) creates directory users, **userAccount** creates Jamf Pro console admin accounts. Only one type can be created at a time per connector instance.
+- **Username and password** (default):
+  - **Username**: The username of the service account you created (or the username of a Jamf Pro user with Administrator permissions).
+  - **Password**: The password associated with the username.
+- **API client**:
+  - **API Client ID**: The client ID of the API client you created.
+  - **API Client Secret**: The client secret of that API client.
+
+Both methods also take:
+
+- **Instance URL**: The base URL of your Jamf Pro instance, including `https://` (for example `https://yourcompany.jamfcloud.com`).
+- **Account Provisioning Target** (optional): Which Jamf account type C1 should create when provisioning accounts — **user** (default) creates directory users, **userAccount** creates Jamf Pro console admin accounts. Only one type can be created at a time per connector instance.
 </Step>
 
 {/* AUTO-GENERATED:END - config-params */}
@@ -131,33 +216,32 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 ### Resources
 
 * [GitHub repository](https://github.com/conductorone/baton-jamf): Access the source code, report issues, or contribute to the project.
-* [Download center](https://dist.conductorone.com/ConductorOne/baton-jamf): Pre-built binaries for `baton-jamf`.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-jamf): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new Jamf connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Jamf connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -192,14 +276,19 @@ stringData:
   BATON_PASSWORD: <Password to the Jamf Pro account>
   BATON_USERNAME: <Username for the Jamf Pro account>
 
+  # Or authenticate with a Jamf Pro API client instead of the username and password:
+  # BATON_AUTH_METHOD: api-client
+  # BATON_JAMF_CLIENT_ID: <API client ID>
+  # BATON_JAMF_CLIENT_SECRET: <API client secret>
+
   # Optional: only needed if provisioning accounts. Defaults to "user".
   # BATON_CREATE_ACCOUNT_RESOURCE_TYPE: <"user" or "userAccount">
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 <Note>
-To provision accounts (create/delete) in self-hosted mode, the deployment also needs `BATON_PROVISIONING: "true"` set — see the Deployment configuration below.
+To use any provisioning action in self-hosted mode — Grant/Revoke, or account create/delete — the deployment also needs `BATON_PROVISIONING: "true"` set — see the Deployment configuration below.
 </Note>
 
 #### Deployment configuration
@@ -230,7 +319,7 @@ spec:
         env:
         - name: BATON_HOST_ID
           value: baton-jamf
-        # Uncomment to enable account provisioning (create/delete):
+        # Uncomment to enable provisioning (Grant/Revoke and account create/delete):
         # - name: BATON_PROVISIONING
         #   value: "true"
         envFrom:
@@ -245,7 +334,7 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Jamf connector to. Jamf data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Jamf connector to. Jamf data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 
@@ -254,7 +343,7 @@ Check that the connector data uploaded correctly. In C1, click **Apps**. On the 
 </Tabs>
 
 <Tip>
-You can find pre-built binaries for `baton-jamf` on the [ConductorOne download center](https://dist.conductorone.com/ConductorOne/baton-jamf).
+You can find pre-built binaries for `baton-jamf` on the [official connector registry](https://dist.conductorone.com/ConductorOne/baton-jamf).
 </Tip>
 
 

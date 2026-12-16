@@ -1,0 +1,233 @@
+---
+title: Set up the Jira Data Center MCP server
+description: Connect a self-hosted Jira Data Center instance to C1 over the internet or a private bridge, authenticate with personal access tokens or basic auth, and govern the tools it exposes.
+og:title: Set up the Jira Data Center MCP server
+og:description: Connect a self-hosted Jira Data Center instance to C1 over the internet or a private bridge, authenticate with personal access tokens or basic auth, and govern the tools it exposes.
+sidebarTitle: Jira Data Center
+---
+
+{/* Editor Refresh: 2026-12-01 */}
+
+Set up the Jira Data Center MCP server so your AI clients can search, read, and update issues on your self-hosted Jira through C1.
+
+<Note>
+This page covers **Jira Data Center**, which you run on your own infrastructure. For Jira on `atlassian.net`, see [Set up the Jira Cloud MCP server](/product/admin/mcp-server/jira). The two have separate catalog entries and different setup.
+</Note>
+
+## What the Jira Data Center MCP server can do
+
+The server covers the Jira work an agent needs day to day, not Jira administration. There are no OAuth scopes: each tool can do whatever the Jira account behind the call is permitted to do.
+
+- **Issues**: search with JQL, read issues, create (one or in bulk), edit, assign, transition, link, and delete issues, and send issue notifications.
+- **Collaboration**: comments (including pinning), worklogs, watchers, votes, and remote links.
+- **Attachments**: read attachment metadata and remove attachments.
+- **Saved work**: filters (including favorite filters) and dashboards.
+- **Project metadata**: projects, project categories, components, versions, project roles, issue types, priorities, resolutions, statuses, fields, subtasks, and the create and edit metadata an agent needs to fill in valid field values.
+- **People and access**: look up users and groups, find users who can be assigned to an issue, and answer access questions such as who can view an issue, who holds a permission, and which permission scheme a project uses.
+- **Jira Software**: boards, backlogs, board issues, epics, sprints, and the issues in each; create, update, and delete sprints; move issues into a sprint, the backlog, or an epic; rank issues; and set estimates. These tools need Jira Software on your instance.
+
+
+The server doesn't include Jira administration (schemes, workflows, screens, custom-field setup, cluster and reindex operations, backups) or user and group lifecycle changes. To govern Jira identities and access, use the [Jira Data Center connector](/baton/jira-datacenter).
+
+<Note>
+The server can't send file uploads (multipart form data) or plain-text request bodies, so these actions aren't available through it: uploading attachments to an issue, and archiving issues in bulk. Do them in Jira directly; the server can still read and remove attachments.
+</Note>
+
+## Choose how C1 reaches your instance
+
+C1 hosts the Jira Data Center MCP server and calls your instance's REST API on your users' behalf. Users' AI clients talk only to C1, so they don't need network access to Jira. C1 needs a route to your instance, through one of these:
+
+- **Over the internet.** Your instance has an HTTPS URL that's reachable from the public internet. C1 doesn't connect to private IP addresses. If your instance accepts traffic only from allowlisted IP addresses, [contact the C1 support team](mailto:support@c1.ai) before you set up the server.
+- **Through a private bridge.** Your instance stays on your private network. You run C1's `bridge-client` inside that network; it dials out to C1 and carries C1's requests to Jira, so you don't open any inbound firewall rules. See [Connect your instance through a private bridge](#connect-your-instance-through-a-private-bridge).
+
+## Choose how users authenticate
+
+Each tool call runs as a Jira account. You choose whose account, and how C1 gets its credential:
+
+| Method | Identity Jira sees | Works when users sign in with SSO | Use it when |
+| :--- | :--- | :--- | :--- |
+| **Personal access token, per-user** (recommended) | Each user's own account | Yes | You want Jira permissions and attribution to follow each user, and each user can create and renew their own token |
+| **Personal access token, shared** | One account, typically a service account | Yes | One account should own the connection |
+| **Username and password, per-user** | Each user's own account | Only if users have a Jira password | Your users have Jira passwords and basic auth is allowed |
+| **Username and password, shared** | One account | Only if that account has a Jira password | A local service account should own the connection |
+
+With a shared credential, every user you grant the tools to can reach everything that one account can reach, including content those users can't see themselves. Use a dedicated service account with only the access you want agents to have.
+
+With per-user tokens, C1 can't check that a token belongs to the user who submits it; Jira attributes each call to the token's owner. With any method, C1 encrypts stored credentials and records each tool call against the individual user in the [AI tool usage audit log](/product/admin/audit-ai-tool-usage). The audit log stores call details such as the tool, user, and result status, not the content of requests or responses.
+
+## Before you begin
+
+- AI access management must be enabled for your tenant. See [Enable AI access management](/product/admin/enable-ai-access-management).
+- A route from C1 to your instance: a public HTTPS URL, or a [private bridge](/product/admin/mcp-server/mcp-bridge), which must be enabled for your tenant.
+- Your instance URL: the base URL users open in a browser, including any context path, such as `https://jira.example.com` or `https://example.com/jira`. Find it under **Administration** > **System** > **General configuration**.
+- Jira Data Center 8.14 or later to use personal access tokens. The server targets the current Jira Data Center REST API; older releases lack some newer endpoints. Atlassian ended support for Jira Server in February 2024.
+- For a shared credential, a dedicated Jira service account with access to the projects C1 should reach and the permissions for the actions you want agents to take.
+
+<Note>
+If you don't see **Jira Data Center** in your MCP server catalog, [contact the C1 support team](mailto:support@c1.ai) to enable it for your tenant.
+</Note>
+
+## Connect your instance through a private bridge
+
+Skip this section if your instance is reachable over the internet. A bridge works for this catalog server because it takes your instance's address as a setting: when you register through a bridge, C1 replaces the instance URL with the bridge service. Most catalog servers call a fixed vendor host and can't be bridged this way. To set it up, create a bridge and run `bridge-client` by following [Connect a private MCP server through a bridge](/product/admin/mcp-server/mcp-bridge), with a port entry that points at Jira instead of at an MCP server.
+
+A Jira port entry in `bridge.yaml` looks like this:
+
+```yaml
+version: 1
+bridge:
+  client_id:     "<Client ID of your bridge>"
+  client_secret: "<Client secret of your bridge>"
+  ports:
+    - name: jira                       # service name you select in C1
+      listen_port: 8081                 # any free port, unique in this file
+      backend: "jira-node1.internal:8080"  # where Jira accepts HTTP inside your network
+      service_type: HOSTED              # an HTTP service called by a C1-hosted server
+      transport_type: http
+      service_path: /jira              # your context path; omit if Jira runs at the root
+```
+
+- `backend` is the `host:port` that `bridge-client` dials, such as a Jira node's HTTP port. Run `bridge-client` on a machine that can reach it.
+- `service_path` is your instance's context path. C1 adds the Jira REST API paths after it.
+- To bridge Jira and Confluence together, add both port entries to one `bridge.yaml` with different `name` and `listen_port` values, and run a single `bridge-client`. One bridge credential supports one running `bridge-client`. For stronger isolation, use a separate bridge for each product.
+
+The bridge advertises the Jira service to C1. When you register the server, you select this bridge and service instead of entering an instance URL.
+
+## Option 1: Use personal access tokens
+
+A personal access token (PAT) acts with the full Jira permissions of the account that created it; Jira Data Center tokens have no scopes. C1 sends the token as a Bearer token. PATs work for accounts that sign in with SSO.
+
+### Create a personal access token
+
+Personal access tokens are on by default in Jira Data Center 8.14 and later; an administrator can turn them off. With per-user tokens, each user creates their own token the same way. For details, see Atlassian's [Using personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html).
+
+<Steps>
+<Step>
+Sign in to Jira as the account whose identity the token should carry.
+</Step>
+<Step>
+Select your profile picture, then **Profile**.
+</Step>
+<Step>
+Select **Personal access tokens** > **Create token**.
+</Step>
+<Step>
+Enter a name such as `C1`. Set an automatic expiry if your policy requires one.
+</Step>
+<Step>
+Select **Create**, and copy the token. Jira shows it only once.
+</Step>
+</Steps>
+
+The token is valid until it expires or is revoked.
+
+### Register the Jira Data Center MCP server with personal access tokens
+
+Register the server and choose whether one token is shared or each user brings their own. Check the instance URL or bridge service before you submit; a server's URL can't be changed after its first successful sync.
+
+<Steps>
+<Step>
+Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server). For a bridged instance, turn on **Is this a private MCP server?** and select your bridge and its Jira service first.
+</Step>
+<Step>
+Select **Jira Data Center** from the catalog if C1 didn't select it for you.
+</Step>
+<Step>
+For an instance on the internet, enter your **Instance URL**, including any context path, without `/rest` or a trailing slash.
+</Step>
+<Step>
+When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose **Bearer token**.
+</Step>
+<Step>
+Under **Token sharing**, choose **Per-user (each user submits their own)**, with nothing to enter now, or **Shared (admin authorizes)** and paste the service account's token.
+</Step>
+<Step>
+Submit the registration.
+</Step>
+</Steps>
+
+C1 registers the server and discovers its tools. With per-user tokens, the first time a user calls a Jira Data Center tool, C1 prompts them for their own token.
+
+## Option 2: Use a username and password
+
+With basic auth, C1 sends a Jira username and password with each request. Confirm that your instance accepts it before you choose it:
+
+- Jira administrators can turn off basic auth for API calls under **Administration** > **System** > **Authentication methods**. When it's off, Jira rejects the requests with a 403 error. See Atlassian's [Disabling basic authentication](https://confluence.atlassian.com/enterprise/disabling-basic-authentication-1044776464.html).
+- Accounts that sign in only through SSO usually have no Jira password. For those users, use personal access tokens.
+- After several failed sign-ins, Jira requires a CAPTCHA for that account, and API calls fail until the account signs in through the browser. With a shared account, one wrong password can block every user's tool calls.
+
+### Register the Jira Data Center MCP server with basic auth
+
+Register the server and choose whether one account is shared or each user signs in as themselves.
+
+<Steps>
+<Step>
+Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server). For a bridged instance, turn on **Is this a private MCP server?** and select your bridge and its Jira service first.
+</Step>
+<Step>
+Select **Jira Data Center** from the catalog if C1 didn't select it for you.
+</Step>
+<Step>
+For an instance on the internet, enter your **Instance URL**, including any context path, without `/rest` or a trailing slash.
+</Step>
+<Step>
+When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose **Basic auth**.
+</Step>
+<Step>
+Under **Token sharing**, choose **Per-user (each user submits their own)**, with nothing to enter now, or **Shared (admin authorizes)** and enter the service account's username and password.
+</Step>
+<Step>
+Submit the registration.
+</Step>
+</Steps>
+
+C1 registers the server and discovers its tools. With per-user credentials, the first time a user calls a Jira Data Center tool, C1 prompts them for their Jira username and password.
+
+## Discover and govern tools
+
+After registration, the server's tools appear on its **Tools** tab. Each tool starts as **Pending review** or **Approved**, depending on your choice during setup or your tenant's default in **AI** > **MCPs** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
+
+Before anyone can call a Jira Data Center tool, it must be approved, added to a toolset, and bound to an access profile. See [Govern tools and toolsets](/product/admin/tools-and-toolsets). Users also need access to the C1 app the server is registered under; see [Give users automatic access](/product/admin/mcp-servers#give-users-automatic-access). Start with a read-only toolset, then add write and delete tools as you need them.
+
+## Verify the connection
+
+This server's tool list comes from the C1 catalog, not from your instance, so a populated **Tools** tab doesn't prove the connection works. Confirm it with one real call:
+
+<Steps>
+<Step>
+Approve a read-only tool, such as the tool that returns the current user or lists projects, and add it to a toolset you can use.
+</Step>
+<Step>
+From your AI client, ask for your Jira profile or your Jira projects. With per-user credentials, enter your token or password when prompted.
+</Step>
+</Steps>
+
+A response with your Jira data confirms that the route to your instance and your credentials work.
+
+## Troubleshoot the Jira Data Center MCP server
+
+These are the most common setup problems and their fixes:
+
+| Symptom | Cause and fix |
+| :--- | :--- |
+| Calls time out or can't connect | C1 has no route to your instance. Check that the URL is publicly reachable over HTTPS, or that `bridge-client` is running and its `backend` address is reachable from where it runs. |
+| Calls fail with a TLS or certificate error | For an instance on the internet, its URL must present a certificate from a publicly trusted certificate authority. |
+| Calls return not-found errors for every request | The instance URL or bridge `service_path` is missing your context path, such as `/jira`. |
+| Every call returns a 401 error | The token was revoked or expired, or the username or password is wrong. |
+| Calls return a 403 error that mentions basic authentication | Basic auth for API calls is turned off on your instance. Use personal access tokens, or ask your Jira administrator to allow basic auth. |
+| Calls return a 403 error for one account after failed sign-ins | Jira requires a CAPTCHA for that account. Sign in once through the browser. |
+| Board, sprint, or epic tools return errors | Jira Software isn't installed on your instance. |
+| A call returns a permission error | The Jira account behind the call can't access that project or issue. |
+
+## Limits and formats of the Jira Data Center tools
+
+These details affect how agents work with Jira Data Center:
+
+- **Rich text uses Jira wiki markup.** The Jira Data Center REST API takes plain text with wiki markup for descriptions and comments, not the Atlassian Document Format that Jira Cloud uses.
+
+## Manage your Jira Data Center credentials
+
+- **Rotate a shared personal access token** by creating a new token, updating it in C1, and then revoking the old one under **Profile** > **Personal access tokens**. If the token has an expiry, rotate it before then.
+- **Per-user tokens** belong to each user. When a user's token expires or is revoked, that user's tool calls fail until they submit a new token.
+- **Rotate a shared password** by changing it in Jira, then updating it in the server's authentication settings in C1 right away. Calls fail between the two changes, and repeated failures can trigger a CAPTCHA.
+- **Adjust access** by changing the Jira permissions of the account behind the credential. Jira Data Center tokens have no scopes, so the account's permissions are the limit.

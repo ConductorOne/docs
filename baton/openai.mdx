@@ -15,14 +15,51 @@ sidebarTitle: "OpenAI"
 | :--- | :--- | :--- |
 | Account | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Invitation | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Organization | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Organization role | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Project | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Service account | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 | Group | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | API key | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Service account key | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 
 {/* AUTO-GENERATED:END - capabilities */}
+
+**Credential issuance:**
+C1 can issue an OpenAI API key against a service account. Issuing mints a new
+key on that service account and returns it; revoking deletes the key and leaves
+the service account in place. The connector issues keys with no scopes and no
+expiry: a service account's access comes from its project role, and C1 revokes
+the key when the requested duration ends.
+
+Issued keys can be returned encrypted to a recipient key that C1 supplies, so the
+plaintext key never leaves the connector unencrypted.
+
+Issuance requires the **Service account key** resource type to be enabled. It is
+off by default. Enable it in the connector's resource type settings. Syncing this
+type lists the project API keys of every active project, which an Admin API key
+created with **All** permissions can do.
+
+<Note>
+The default-off behavior applies where C1 computes a resource type filter for
+your tenant. Without that, every resource type syncs, including this one, and
+listing project API keys needs the Admin API key with **All** permissions
+described in [Gather OpenAI configuration information](#gather-openai-configuration-information).
+</Note>
+
+<Warning>
+All service-account-owned project API keys are synced, not only the ones C1
+issued, so that pre-existing keys appear in your credential inventory. Deleting
+a **Service account key** resource revokes that key in OpenAI, including keys
+created in the OpenAI console or by another tool. Requesting and expiring a
+vended credential only ever revokes the key C1 issued.
+</Warning>
+
+<Note>
+The endpoints behind issuance and revocation are verified working against the
+live OpenAI API, but OpenAI documents its delete-project-API-key endpoint as
+returning an error for keys owned by a service account. If that is ever
+enforced, revocation fails loudly and the key must be revoked by hand.
+</Note>
 
 **Predefined roles supported:**
 * Organization roles: Owner, Reader
@@ -32,8 +69,22 @@ sidebarTitle: "OpenAI"
 * Organization custom roles (dynamic, fetched per organization)
 * Project custom roles (dynamic, fetched per project)
 
+[This connector syncs non-human identities](/product/admin/nhi) and displays them on the **Identities overview** dashboard.
+
 <Note>
 **Group member listing requires a paid plan.** Listing group members and syncing group-inherited role grants requires a Business, Enterprise, or higher OpenAI plan. Free plan accounts will not have group membership grants synced.
+</Note>
+
+<Note>
+**Archived projects are not synced.** The connector only syncs active (non-archived) projects. Service accounts, groups, and role assignments that exist only under an archived project will not appear in C1.
+</Note>
+
+<Note>
+**Account provisioning requires a payment method on the organization.** Inviting a user fails with a `payment_method_required` error if the OpenAI organization has no payment method on file. Add a payment method to the organization before using account provisioning.
+</Note>
+
+<Note>
+**Service accounts cannot be created or deleted through the connector.** They must be created and deleted directly in OpenAI. The connector only syncs existing service accounts.
 </Note>
 
 <Note>
@@ -42,6 +93,10 @@ sidebarTitle: "OpenAI"
 
 <Note>
 **Custom project roles cannot be assigned to service accounts via the API.** The OpenAI API does not support assigning custom project roles to service accounts programmatically. The connector syncs existing custom project role assignments for service accounts, but provisioning (granting) a custom project role to a service account will fail. Use the OpenAI platform to manage custom project role assignments for service accounts.
+</Note>
+
+<Note>
+**Service-account role lookups depend on the ID format.** The connector always syncs the predefined project role returned by OpenAI. It looks up additional project and organization roles only for service accounts with user-format IDs (`user-` or `user_`). OpenAI's user-role endpoints reject other service-account IDs, so those lookups are skipped. Group-inherited role assignments continue to sync through groups. A project role does not imply an organization role.
 </Note>
 
 <Note>
@@ -160,23 +215,25 @@ To complete this task, you'll need:
 
 <Steps>
   <Step>
-  In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+  In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
   </Step>
   <Step>
   Search for **OpenAI** and click **Add**.
   </Step>
   <Step>
-  Choose how to set up the new OpenAI connector:
-    - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-    - Add the connector to a managed app (select from the list of existing managed apps)
-    - Create a new managed app
+  Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
   </Step>
   <Step>
-  Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-    If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+  Set the connector's **Name** and, optionally, a **Description**.
   </Step>
   <Step>
-  Click **Next**.
+  Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+  Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+  </Step>
+  <Step>
+  Click **Add**. The connector is created and its configuration page opens.
   </Step>
   <Step>
   Find the **Settings** area of the page and click **Edit**.
@@ -203,29 +260,31 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-openai): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-openai): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new OpenAI connector
 
 <Steps>
   <Step>
-  In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+  In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
   </Step>
   <Step>
   Search for **Baton** and click **Add**.
   </Step>
   <Step>
-  Choose how to set up the new OpenAI connector:
-    - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-    - Add the connector to a managed app (select from the list of existing managed apps)
-    - Create a new managed app
+  Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
   </Step>
   <Step>
-  Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-    If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+  Set the connector's **Name** and, optionally, a **Description**.
   </Step>
   <Step>
-  Click **Next**.
+  Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+  Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+  </Step>
+  <Step>
+  Click **Add**. The connector is created and its configuration page opens.
   </Step>
   <Step>
   In the **Settings** area of the page, click **Edit**.
@@ -261,7 +320,7 @@ stringData:
   BATON_PROVISIONING: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -303,7 +362,7 @@ spec:
   Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
   </Step>
   <Step>
-  Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the OpenAI connector to. OpenAI data should be found on the **Entitlements** and **Accounts** tabs.
+  Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the OpenAI connector to. OpenAI data should be found on the **Entitlements** and **Accounts** tabs.
   </Step>
 </Steps>
 

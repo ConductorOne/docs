@@ -10,11 +10,13 @@ sidebarTitle: "Atlassian Bitbucket Data Center"
 
 | Resource | Sync | Provision |
 | :--- | :--- | :--- |
-| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Projects | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Repositories | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Organizations | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+
+Provisioning for Accounts means creating and deleting Bitbucket users. It requires basic auth (see below); an HTTP access token can't create or delete accounts.
 
 ## Gather Bitbucket Data Center credentials
 
@@ -36,6 +38,13 @@ Configuring the connector requires you to pass in credentials generated in Bitbu
     In the **Permissions** section of the page, select these permissions:
 	- Project: Admin
 	- Repository: Admin
+
+    This token is enough to sync data and provision group/project/repo access, but **not** to
+    create or delete Bitbucket user accounts.
+
+    <Note>
+    Account provisioning (creating and deleting users) is not supported when the connector is configured with an HTTP access token. To provision accounts, configure the connector with a username and password for a user with the global **Administrator** (`ADMIN`) or **System Administrator** (`SYS_ADMIN`) permission. You can't configure both a token and a username/password.
+    </Note>
     </Step>
     <Step>
     Click **Create**.
@@ -46,6 +55,22 @@ Configuring the connector requires you to pass in credentials generated in Bitbu
 </Steps>
 
 **Done.** Next, move on to the connector configuration instructions.
+
+### (Optional) Credentials for account provisioning
+
+Account provisioning (creating and deleting Bitbucket users) requires a username and password
+for a user with the global **Administrator** (`ADMIN`) or **System Administrator**
+(`SYS_ADMIN`) permission - an HTTP access token can't be used for this. A token and a
+username/password are mutually exclusive; the connector rejects configuring both at once.
+Token users still need `BATON_PROVISIONING` enabled to provision group/project/repo access.
+
+When creating an account, you can optionally set **Add to default group**, which adds
+the new user to Bitbucket's default group. The default group controls the user's
+initial permissions and ability to log in; it defaults to off.
+
+Deprovisioning an account deletes the Bitbucket user. The connector has no disable action.
+Users managed by an external user directory (such as LDAP or Crowd) can't be deleted through
+the Bitbucket API; deleting one returns the error reported by Bitbucket.
 
 ## Configure the Bitbucket Data Center connector
 
@@ -63,43 +88,46 @@ Configuring the connector requires you to pass in credentials generated in Bitbu
 Cloud-hosted connector not currently available.
 </Tab>
 <Tab title="Self-hosted">
-**Follow these instructions to use the Bitbucket Data Center](https://github.com/conductorone/baton-bitbucket-datacenter), hosted and run in your own environment.**
+**Follow these instructions to use the Bitbucket Data Center connector, hosted and run in your own environment.**
 
 When running in service mode on Kubernetes, a self-hosted connector maintains an ongoing connection with C1, automatically syncing and uploading data at regular intervals. This data is immediately available in the C1 UI for access reviews and access requests.
 
 ### Resources
 
-* [GitHub repository](https://github.com/conductorone/baton-adobe): Access the source code, report issues, or contribute to the project.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-bitbucket-datacenter): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new Bitbucket Data Center connector
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **Baton** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new Bitbucket Data Center connector:
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     In the **Settings** area of the page, click **Edit**.
     </Step>
     <Step>
     Click **Rotate** to generate a new Client ID and Secret.
-	Carefully copy and save these credentials. We'll use them in Step 2.
+
+    Carefully copy and save these credentials. We'll use them in Step 2.
     </Step>
 </Steps>
 
@@ -120,17 +148,53 @@ stringData:
   # C1 credentials
   BATON_CLIENT_ID: <C1 client ID>
   BATON_CLIENT_SECRET: <C1 client secret>
-  
+
   # Bitbucket Data Center credentials
   BATON_BITBUCKETDC_BASEURL: <Full URL of your Bitbucket Data Center Server (such as http://localhost:7990)>
   BATON_BITBUCKETDC_TOKEN: <Bitbucket HTTP access token>
-  BATON_USERNAME: <Username of Bitbucket administrator>
 
-  # Optional: include if you want C1 to provision access using this connector
+  # Optional: include if you want C1 to provision group/project/repo access
   BATON_PROVISIONING: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+If you also want C1 to provision (create and delete) Bitbucket user accounts through this
+connector, HTTP access tokens cannot be used for that - replace `BATON_BITBUCKETDC_TOKEN` with
+basic auth credentials for a Bitbucket user with global `ADMIN` or `SYS_ADMIN` permission
+instead (the connector rejects configuring a token and username/password at the same time):
+
+```yaml expandable
+  # Bitbucket Data Center credentials (provisioning: basic auth instead of a token)
+  BATON_BITBUCKETDC_BASEURL: <Full URL of your Bitbucket Data Center Server (such as http://localhost:7990)>
+  BATON_BITBUCKETDC_USERNAME: <Username of a Bitbucket user with global ADMIN or SYS_ADMIN permission>
+  BATON_BITBUCKETDC_PASSWORD: <That user's password>
+
+  # Required to enable provisioning
+  BATON_PROVISIONING: true
+```
+
+When creating a new Bitbucket account, the connector generates a random password
+(RANDOM_PASSWORD) and returns it to C1 as the account's credential. Note that a working password
+alone may not be enough for the new user to log in - enable the account creation form's "Add to
+default group" option, or separately grant the user permissions, to give it initial access.
+
+If a create is treated as already existing (a 409 for the same username and email), no
+credential is returned, since the existing account's password was never touched. If the
+original password was never delivered to anyone, an administrator must set a new password for
+the account (**Administration** > **Users** > the user > **Change password**) or delete and
+re-create the account.
+
+If the username already exists with a different email address, the create fails with an
+"already exists" error instead. Bitbucket usernames are unique but email addresses are not, so
+that account belongs to someone else and the connector doesn't claim it.
+
+<Warning>
+The initial password is sent on the request URL, so anything that logs full request URLs in front
+of Bitbucket (access logs, reverse proxies, load balancers) can record it. Ask the new user to
+change their password after first login, or change it as an administrator. Restrict access to
+those logs, and terminate TLS as close to Bitbucket as possible.
+</Warning>
+
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -172,12 +236,10 @@ spec:
     Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
     </Step>
     <Step>
-    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Bitbucket Data Center connector to. Bitbucket Data Center data should be found on the **Entitlements** and **Accounts** tabs.
+    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Bitbucket Data Center connector to. Bitbucket Data Center data should be found on the **Entitlements** and **Accounts** tabs.
     </Step>
 </Steps>
 
 **Done.** Your Bitbucket Data Center connector is now pulling access data into C1.
 </Tab>
 </Tabs>
-
-

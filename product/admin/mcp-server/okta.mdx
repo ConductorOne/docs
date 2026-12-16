@@ -6,15 +6,11 @@ og:description: Create an Okta OIDC app, grant the Okta API scopes C1 needs, and
 sidebarTitle: Okta
 ---
 
-{/* Editor Refresh: 2026-07-30 */}
-
-<Note>
-**Activation required.** AI access management must be enabled for your tenant before you can use it. To get started, [contact the C1 support team](mailto:support@c1.ai) for a walkthrough.
-</Note>
+{/* Editor Refresh: 2026-11-02 */}
 
 The Okta MCP server lets you govern access to Okta directory data — users, groups, applications, devices, and organization configuration exposed by the Okta management APIs — as tools your AI clients call through C1.
 
-The server is read-only by default: it requests read scopes and exposes read tools. To enable tools that modify Okta, you grant the matching management scopes — see [Okta API scopes](#okta-api-scopes).
+C1 requests read scopes by default, so the server can read Okta data without changing it. To use tools that modify Okta, you grant the matching management scopes — see [Okta API scopes](#okta-api-scopes).
 
 ## Choose an authentication method
 
@@ -36,7 +32,7 @@ C1 hosts the Okta MCP server, so your users' AI clients only ever see MCP tools 
 ## Before you begin
 
 - AI access management must be enabled for your tenant. See [Enable AI access management](/product/admin/enable-ai-access-management).
-- An Okta account with administrator permission to create an app integration and grant Okta API scopes in the Okta Admin Console.
+- An Okta account with the **Super Admin** role, which is required to grant Okta API scopes to an app. The account must also be able to create an app integration in the Okta Admin Console.
 - Your Okta organization URL, such as `https://acme.okta.com`.
 
 <Note>
@@ -58,13 +54,19 @@ Select **OIDC - OpenID Connect** as the sign-in method and **Web Application** a
 Give the app a recognizable name, such as `C1`.
 </Step>
 <Step>
-Set the **Sign-in redirect URI** to exactly `https://accounts.conductor.one/auth/callback`. The value must match exactly — even a trailing-slash difference fails the authorization flow.
+Set the **Sign-in redirect URI** to exactly whichever matches your C1 tenant's domain — the value must match exactly, even a trailing-slash difference fails the authorization flow:
+
+- Default instance: `https://accounts.conductor.one/auth/callback`
+- EU data residency instance: `https://accounts.c1eu.ai/auth/callback`
 </Step>
 <Step>
 Under **Assignments**, limit who can authorize the app to the administrators who will connect it, then select **Save**.
 </Step>
 <Step>
-Open the app's **Okta API Scopes** tab and select **Grant** for each scope the server needs. See [Okta API scopes](#okta-api-scopes) for the recommended set. A scope must be granted here before C1 can request it.
+On the app's **General** tab, under **General Settings**, select **Edit** and add **Refresh Token** as a grant type, then select **Save**. C1 requests the `offline_access` scope so users stay connected; Okta issues refresh tokens only when this grant type is enabled.
+</Step>
+<Step>
+Open the app's **Okta API Scopes** tab and select **Grant** for each scope the server needs. See [Okta API scopes](#okta-api-scopes) for the full list. A scope must be granted here before C1 can request it. `offline_access` isn't an Okta API scope, so it doesn't need a grant.
 </Step>
 <Step>
 On the app's **General** tab, copy the **Client ID** and **Client secret**. Okta shows the secret only once.
@@ -75,18 +77,24 @@ Your Okta OIDC app is ready to connect. Keep the client ID and secret for [Regis
 
 ## Okta API scopes
 
-C1 requests these read scopes by default. Together they let the server read the Okta directory and configuration that the tools surface, without granting any write access.
+**Default scopes.** C1 requests these automatically. Together they let the server read the core Okta directory data that the tools surface, without granting any write access:
 
 | Scope | Grants read access to |
 | :--- | :--- |
 | `okta.users.read` | Users' profiles and credentials |
 | `okta.groups.read` | Groups and their members |
 | `okta.apps.read` | Applications in your Okta organization |
+| `okta.authenticators.read` | Org authenticators |
+| `okta.authorizationServers.read` | Authorization servers |
+| `offline_access` | Not an Okta API scope, so there's nothing to grant for it on the **Okta API Scopes** tab. Lets C1 refresh the connection without prompting the user again; requires the **Refresh Token** grant type |
+
+**Optional scopes.** These add read access to more of your Okta configuration. To use one, grant it on the app's **Okta API Scopes** tab **and** add it to the scopes field when you configure authentication in C1:
+
+| Scope | Grants read access to |
+| :--- | :--- |
 | `okta.devices.read` | Devices and device search |
 | `okta.deviceAssurance.read` | Device assurance policies |
 | `okta.idps.read` | Identity providers |
-| `okta.authenticators.read` | Org authenticators |
-| `okta.authorizationServers.read` | Authorization servers |
 | `okta.userTypes.read` | User types |
 | `okta.networkZones.read` | Network zones |
 | `okta.trustedOrigins.read` | Trusted origins |
@@ -103,6 +111,10 @@ To enable tools that **modify** Okta, grant the matching management scope — fo
 
 <Note>
 Scope changes take effect the next time a user authorizes. If you add scopes after someone has already connected, they keep their existing grants until they reconnect their Okta account, and tools that need the new scopes return an authorization error until they do.
+</Note>
+
+<Note>
+Okta issues a refresh token only when the authorization request includes the `offline_access` scope. Without a refresh token, C1 keeps the credential until the access token expires, which is about an hour after authorization, and then the credential must be authorized again. If your Okta MCP server was registered without `offline_access`, add it to the server's scopes and reauthorize. Your Okta app also needs the **Refresh Token** grant type enabled.
 </Note>
 
 ## How Okta credentials are shared
@@ -123,10 +135,10 @@ With your OAuth app ready, register the server and provide your credentials.
 Follow [Register an MCP server](/product/admin/mcp-servers#register-an-mcp-server) and select **Okta** from the catalog.
 </Step>
 <Step>
-Enter your Okta organization URL, such as `https://acme.okta.com`.
+Enter your Okta organization URL with no trailing slash, such as `https://acme.okta.com`. If your org uses an Okta custom domain, use that URL instead.
 </Step>
 <Step>
-When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose per-user OAuth and enter the OAuth app's **client ID**, **client secret**, and the **scopes** you granted. To use a single shared identity instead, choose **OAuth2 — service mode** and authorize once as an administrator.
+When you [configure authentication](/product/admin/mcp-servers#configure-authentication), choose per-user OAuth and enter the OAuth app's **client ID** and **client secret**. The scopes field is pre-filled with the default scopes; add any optional scopes you granted. To use a single shared identity instead, choose **OAuth2 — service mode** and authorize once as an administrator.
 </Step>
 <Step>
 Save your changes. With per-user OAuth, the first time a user calls an Okta tool from their AI client, they're prompted to connect their Okta account.
@@ -137,7 +149,7 @@ Save your changes. With per-user OAuth, the first time a user calls an Okta tool
 
 After you register the server, C1 runs tool discovery against Okta. Discovered tools appear on the server's **Tools** tab.
 
-Each tool starts as either **Pending review** or automatically **Approved**, depending on the option chosen when the server was set up or your tenant's default tool settings in **AI** > **MCP** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
+Each tool starts as either **Pending review** or automatically **Approved**, depending on the option chosen when the server was set up or your tenant's default tool settings in **AI** > **MCPs** > **Settings**. See [Require tool approval](/product/admin/enable-ai-access-management#require-tool-approval) and [Default tool classification](/product/admin/enable-ai-access-management#default-tool-classification).
 
 Before anyone can call an Okta tool, it must be approved, added to a toolset, and bound to an access profile. Continue to [Govern tools and toolsets](/product/admin/tools-and-toolsets) to set this up.
 

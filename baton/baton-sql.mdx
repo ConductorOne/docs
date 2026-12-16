@@ -1,8 +1,8 @@
 ---
-title: "Build a custom connector with Baton-SQL"
-og:title: "Build a custom connector with Baton-SQL"
-description: "Build a custom connector to sync users, groups, and roles from any SQL database without writing code."
-og:description: "Build a custom connector to sync users, groups, and roles from any SQL database without writing code."
+title: "baton-sql: SQL database integration"
+og:title: "baton-sql: SQL database integration"
+description: "Sync users, groups, and roles from any SQL database without writing code."
+og:description: "Sync users, groups, and roles from any SQL database without writing code."
 sidebarTitle: "SQL authoring"
 ---
 
@@ -21,8 +21,7 @@ Baton-SQL is a configuration-only connector for SQL databases. Use it for intern
 
 ## Resources
 
-- [Official download center](https://dist.conductorone.com/ConductorOne/baton-sql): Stable binaries (Windows/Linux/macOS) and container images
-- [GitHub repository](https://github.com/conductorone/baton-sql): Source code, issues, and example configurations
+- [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-sql): For stable binaries (Windows/Linux/macOS) and container images.
 
 ## Configuration overview
 
@@ -76,7 +75,52 @@ connect:
 | IBM DB2 | `db2://user:pass@host:50000/dbname` |
 
 <Note>
-IBM DB2 requires a separate binary bundled with IBM's client driver and isn't available from the standard download center. [Contact C1's support team](mailto:support@conductorone.com) to request a DB2-enabled binary. Customers connecting to DB2 are responsible for providing their own IBM Db2 Connect license where required.
+IBM DB2 requires a separate binary bundled with IBM's client driver and isn't available from the connector registry. [Contact C1's support team](mailto:support@conductorone.com) to request a DB2-enabled binary. Customers connecting to DB2 are responsible for providing their own IBM Db2 Connect license where required.
+</Note>
+
+### Kerberos authentication for SQL Server
+
+If your SQL Server accepts only Active Directory logins, authenticate with a Kerberos keytab instead of a SQL username and password. Set `authenticator=krb5` and point the connector at a keytab and a `krb5.conf`:
+
+```yaml
+connect:
+  dsn: "sqlserver://svc_baton@sql1.corp.example.com:1433?database=identity&authenticator=krb5&krb5-realm=CORP.EXAMPLE.COM&krb5-keytabfile=/etc/baton/svc_baton.keytab&krb5-configfile=/etc/baton/krb5.conf"
+```
+
+The DSN carries a username and no password. The same connection in structured form:
+
+```yaml
+connect:
+  dsn: "sqlserver://sql1.corp.example.com:1433?database=identity"
+  user: "svc_baton"
+  password: ""
+  params:
+    authenticator: "krb5"
+    krb5-realm: "CORP.EXAMPLE.COM"
+    krb5-keytabfile: "/etc/baton/svc_baton.keytab"
+    krb5-configfile: "/etc/baton/krb5.conf"
+```
+
+Keep the database name in the query string. `connect.database` becomes the URL path, which SQL Server reads as an instance name: the connector then requests the service principal `MSSQLSvc/<host>:<database>` and the login fails.
+
+The connector reads the keytab and `krb5.conf` from its own filesystem, so both files must exist wherever the connector runs. Mount them into the container when you run it in Kubernetes.
+
+Supplying a password alongside the keytab selects password authentication and leaves the keytab unused. To use an existing credential cache instead of a keytab, set `krb5-credcachefile`.
+
+#### Servers whose SPN doesn't match the DSN host
+
+The connector requests `MSSQLSvc/<host>:<port>`, built from the DSN. When the service principal is registered under a different name — an alias, an availability group listener, a cluster VIP — set `serverspn` to the registered principal:
+
+```yaml
+connect:
+  params:
+    serverspn: "MSSQLSvc/sql1.corp.example.com:1433"
+```
+
+Without it the KDC returns `KDC_ERR_S_PRINCIPAL_UNKNOWN`, naming the principal the connector asked for rather than the one that exists.
+
+<Note>
+Kerberos authentication requires baton-sql v0.6.5 or later.
 </Note>
 
 ## Listing resources
@@ -371,12 +415,6 @@ credential_rotation:
 
 ## Running the connector
 
-### Validate configuration
-
-```bash
-baton-sql --config-path ./config.yaml --validate-config-only
-```
-
 ### One-shot mode (local testing)
 
 ```bash
@@ -384,6 +422,8 @@ baton-sql --config-path ./config.yaml -f sync.c1z
 baton resources -f sync.c1z
 baton grants -f sync.c1z
 ```
+
+The `baton` commands inspect the sync output. For more about the `baton` CLI, see [Understand the tools](/developer/intro#understand-the-tools).
 
 ### Service mode with C1
 
@@ -497,5 +537,3 @@ resource_types:
             principal_type: "user"
             entitlement_id: "member"
 ```
-
-Find more examples in the [baton-sql repository](https://github.com/conductorone/baton-sql/tree/main/examples).

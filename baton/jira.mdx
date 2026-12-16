@@ -17,18 +17,39 @@ sidebarTitle: "Atlassian Jira Cloud"
 | Managed accounts | <Icon icon="circle-info" /> |  |
 | Managed groups | <Icon icon="circle-info" /> |  |
 
-The Jira Cloud connector supports [automatic account provisioning](/product/admin/account-provisioning).
+The Jira Cloud connector supports [automatic account provisioning](/product/admin/account-provisioning). To provision accounts, the app's Provisioning step must include a Connector step with mappings for both required fields:
 
-This connector does not support account deprovisioning. You must deprovision accounts directly in Jira.
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `email` | String | Email address of the new user. |
+| `products` | String list | Jira products the user can access. Valid values: `jira-core`, `jira-servicedesk`, `jira-product-discovery`, `jira-software`. |
+
+Both mappings are required. If the `products` mapping is missing, the Atlassian API rejects the request with an HTTP 400 error, and the connector reports this as a generic "failed to create user" error without surfacing the upstream message, so the cause may not be immediately obvious.
+
+This connector does not support account deprovisioning or suspending and restoring accounts. These operations apply to the Atlassian account across every Atlassian product, not just Jira, so they're handled at the Atlassian organization level. To deprovision, suspend, or restore accounts, and to sync whether an Atlassian account is active, suspended, or deactivated, configure the [Atlassian connector](/baton/atlassian).
 
 <Icon icon="circle-info" /> This connector can be configured to sync app accounts from the Jira API and managed accounts and managed groups from Atlassian.
 
 This connector can also be configured to automatically create and update Jira tickets to track manual provisioning assignments. Go to [Configure Jira Cloud as an external ticketing provider](/product/admin/external-ticketing#configure-jira-cloud-as-an-external-ticketing-provider) to learn more.
 
+### Account status
+
+When the optional Atlassian organization settings are configured, C1 sets the status of accounts synced from your Atlassian organization from the status Atlassian reports for each user. Accounts synced from the Jira API only report whether they're active, so they're shown as Enabled or Disabled.
+
+| Atlassian status | Meaning | C1 status |
+| :--- | :--- | :--- |
+| `active` | Account and organization membership are both active | Enabled |
+| `suspended` | Access to the organization's apps is suspended | Disabled |
+| `not_invited` | Account has no membership in the organization | Disabled |
+| `deactivated` | Account is deactivated | Disabled |
+| `for_deletion` | Account is scheduled for deletion and can still be restored | Disabled |
+
+If Atlassian reports any other status, C1 marks the account Enabled only when both the account and the membership are active, Disabled when either one is inactive, closed, suspended or missing a membership, and leaves the status unspecified when it can't tell.
+
 ## Known limitations
 
-- User email is not currently synchronized
-- Only lists the first 1,000 users of a project
+- User email is synced only when Atlassian returns it. Depending on the account's profile-privacy settings and the API token's permissions, Atlassian may omit the email address, in which case the connector cannot populate it.
+- Project participant listing is subject to an Atlassian API constraint: each request selects up to 1,000 candidate accounts and then filters them for browse permission, so a request returns fewer accounts than requested. Enumeration for a project stops at the first request that returns no accounts, which means a run of 1,000 or more consecutive accounts without browse permission on a project ends that project's participant listing early.
 
 ## Gather Jira Cloud credentials
 
@@ -69,7 +90,7 @@ You can set up the connector using either a classic (unscoped) or a scoped token
     </Step>
 </Steps>
 
-If creating a scoped token, select the permissions you need based on your requirements. Not all permissions are required for every use case:
+If creating a scoped token, select the permissions you need based on your requirements. The `manage:jira-configuration` scope is always required, even if you only sync data. The other permissions depend on your use case:
 
 - Scope:   `read:jira-user` <br/>
   Purpose: Sync users and groups.
@@ -84,25 +105,23 @@ If creating a scoped token, select the permissions you need based on your requir
   Purpose: Provision project role membership.
 
 - Scope:   `manage:jira-configuration` <br/>
-  Purpose: Provision group membership.
+  Purpose: Required for all use cases, including sync-only setups. Also used to provision group membership.
 
 ### Additional credentials
 
 To set up the connector, you'll also need:
 
-* If using a classic token, your Jira Cloud URL in `https://your-domain.atlassian.net` format
-
-* If using a scoped token, your cloud ID, which can be found at `https://<your-domain>.atlassian.net/_edge/tenant_info`
+* Your Jira Cloud URL in `https://your-domain.atlassian.net` format. A scoped token on a regular Atlassian account uses the `https://api.atlassian.com/ex/jira/<cloud-id>` address instead; your cloud ID is at `https://your-domain.atlassian.net/_edge/tenant_info`.
 
 * The email address for your Jira Cloud account
 
 ### Optional: Create an Atlassian organization API key
 
-If you want to set up the Jira Cloud connector to sync managed accounts and managed groups from Atlassian, you'll need to generate an Atlassian API token and look up your [Atlassian organization ID](https://confluence.atlassian.com/cloudkb/retrieve-my-atlassian-cloud-organization-s-id-1207189876.html).
+If you want to set up the Jira Cloud connector to sync managed accounts and managed groups from Atlassian, you'll need to create an Atlassian organization API key and look up your [Atlassian organization ID](https://confluence.atlassian.com/cloudkb/retrieve-my-atlassian-cloud-organization-s-id-1207189876.html).
 
 <Steps>
     <Step>
-    Log into [your Atlassian account](https://id.atlassian.com/manage-profile/security/api-tokens) and select your organization, if relevant.
+    Log into the [Atlassian admin console](https://admin.atlassian.com) and select your organization, if relevant.
     </Step>
     <Step>
     Navigate to **Settings** > **API keys**.
@@ -138,32 +157,36 @@ If you want to set up the Jira Cloud connector to sync managed accounts and mana
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **Jira Cloud** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new Jira Cloud connector:
-    
-    - Add the connector to a currently unmanaged app
-    - Add the connector to a managed app
-    - Create a new managed app
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
+
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     Find the **Settings** area of the page and click **Edit**.
     </Step>
     <Step>
-    Enter your Jira Cloud domain into the **Jira site domain** field:
+    Enter your Jira Cloud URL into the **Jira site domain** field, in `https://your-domain.atlassian.net` format.
 
-    * If using a classic API token without scopes, use the format `<YOUR DOMAIN>.atlassian.net`.
-    * If using a token with scopes, use the format `https://api.atlassian.com/ex/jira/<cloud-id>`.
+    <Note>
+    The URL must include the `https://` scheme. With a service account (an `@serviceaccount.atlassian.com` email), the connector resolves your cloud ID from this URL and builds the `https://api.atlassian.com/ex/jira/<cloud-id>` address on its own, so do not enter that address here. With a scoped token on a regular account, enter the `https://api.atlassian.com/ex/jira/<cloud-id>` address yourself; your cloud ID is at `https://your-domain.atlassian.net/_edge/tenant_info`. That address cannot be combined with the optional Atlassian organization settings; they fail with `site id not found`.
+    </Note>
     </Step>
     <Step>
     Enter the email address for your Jira Cloud account in the **Your Jira email address** field.
@@ -172,7 +195,20 @@ If you want to set up the Jira Cloud connector to sync managed accounts and mana
     Paste the Jira API token into the **API token** field.
     </Step>
     <Step>
-    **Optional.** Click to **Enable external ticket processing**.
+    **Optional.** Click to **Enable external ticket provisioning**.
+    </Step>
+    <Step>
+    **Optional.** In the **Project keys** field, enter a comma-separated list of Jira Cloud project keys to limit which projects are used when creating external tickets. If left empty, all projects accessible to the service account will be used.
+
+    Project keys that don't match an existing project are ignored without a warning, so check the keys for typos. After you change this field, the ticket schemas offered in C1 are updated on the next sync.
+
+    <Tip>
+    Scoping to specific project keys avoids `403` errors on projects the service account can't view statuses for or browse, because the connector doesn't query projects outside the list. The service account still needs permission to view statuses (**Administer projects**) on every project you list.
+    </Tip>
+
+    <Note>
+    C1 shows at most 100 ticket schemas per connector. Each project adds one schema per issue type, except Epic, Bug, and sub-task types. If project or issue type options are missing, list only the projects you need in this field. Atlassian documents a maximum of 50 project keys for project filtering. Very long lists (several hundred keys) exceed the request URL length limit, and external ticket processing fails with a `414 Request URI Too Long` error.
+    </Note>
     </Step>
     <Step>
     Click **Save**.
@@ -188,39 +224,41 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-jira): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-jira): For stable binaries (Windows/Linux/macOS) and container images.
 
-* [GitHub repository](https://github.com/conductorone/baton-jira): Access the source code, report issues, or contribute to the project.
 
 ### Step 1: Set up a new Jira Cloud connector
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **Baton** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new Jira Cloud connector:
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     In the **Settings** area of the page, click **Edit**.
     </Step>
     <Step>
     Click **Rotate** to generate a new Client ID and Secret.
-	Carefully copy and save these credentials. We'll use them in Step 2.
+
+    Carefully copy and save these credentials. We'll use them in Step 2.
     </Step>
 </Steps>
 
@@ -243,7 +281,7 @@ stringData:
   BATON_CLIENT_SECRET: <C1 client secret>
   
   # Jira Cloud credentials
-  BATON_JIRA_URL: <Jira Cloud tenant URL in https://domain.atlassian.net format (unscoped token) or https://api.atlassian.com/ex/jira/<cloud-id> format (scoped token)>
+  BATON_JIRA_URL: <Jira Cloud tenant URL in https://your-domain.atlassian.net format, including the scheme; https://api.atlassian.com/ex/jira/<cloud-id> for a scoped token on a regular Atlassian account, which cannot be combined with the BATON_ATLASSIAN_* settings below>
   BATON_JIRA_API_TOKEN: <Jira Cloud API token>
   BATON_JIRA_EMAIL: <Email address associated with your Jira Cloud account>
 
@@ -253,7 +291,7 @@ stringData:
   # Optional: include if you want C1 to skip syncing customer users
   BATON_SKIP_CUSTOMER_USER: true
 
-  # Optional: include if you want C1 to skip syncing project participants
+  # Optional: skip project participant sync (see note below)
   BATON_SKIP_PROJECT_PARTICIPANTS: true
 
   # Optional: include if you want C1 to sync managed accounts and managed groups from Atlassian 
@@ -261,7 +299,13 @@ stringData:
   BATON_ATLASSIAN_ORGID: <Atlassian organization ID>
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+<Warning>
+**About `BATON_SKIP_PROJECT_PARTICIPANTS`**
+
+When this flag is enabled, the connector stops syncing per-project participant data entirely. This removes the `participate` **entitlement** for every project, not just the individual grants. Any access requests or access reviews that reference a project's `participate` entitlement will have no target entitlement to operate on. Only enable this flag if you do not use project participant entitlements in access requests or reviews.
+</Warning>
+
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -303,7 +347,7 @@ spec:
     Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
     </Step>
     <Step>
-    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Jira Cloud connector to. Jira Cloud data should be found on the **Entitlements** and **Accounts** tabs.
+    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Jira Cloud connector to. Jira Cloud data should be found on the **Entitlements** and **Accounts** tabs.
     </Step>
 </Steps>
 

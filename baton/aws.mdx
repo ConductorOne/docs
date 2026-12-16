@@ -23,12 +23,215 @@ If you're setting up AWS with C1 for the first time, you're in the right place.
 | Identity Center groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Accounts via Permission Sets | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>\* |
 | Secrets - Access keys | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Organization Root / Organizational Unit (Sparse ACLs)\*\* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Permission Set / Permission Set Assignment (Sparse ACLs)\*\* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>\* |
+| IAM managed policies | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>\*\*\* |
+| Inline policies | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>\*\*\* |
 
-The AWS connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning) of IAM accounts.
+The AWS connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning) of IAM users and Identity Center users. Each connector instance creates one type, set by **Account Provisioning Target**. See [Account provisioning](#account-provisioning).
 
 \*The connector can provision to accounts via permissions sets only if Identity Center is enabled.
 
+\*\*Sparse ACL resources are opt-in — see [Sparse ACLs: Organizations and permission sets as scoped bindings](#sparse-acls-organizations-and-permission-sets-as-scoped-bindings) below.
+
+\*\*\*Requires the optional `IAMPolicyProvisioning` permissions shown in the Identity Center setup policy; add the same statement to the IAM setup policy if you use it. Inline policies support revoke only; permission set inline policies cannot be revoked.
+
 [This connector can sync secrets](/product/admin/inventory) and display them on the **Inventory** page.
+
+[This connector syncs non-human identities](/product/admin/nhi) and displays them on the **Identities overview** dashboard.
+
+## Account provisioning
+
+### Choose the account type
+
+Each connector instance creates one type of account. Set it with **Account Provisioning Target** in the connector settings (`BATON_CREATE_ACCOUNT_RESOURCE_TYPE` for self-hosted connectors).
+
+| Value | Creates |
+| :--- | :--- |
+| `iam_user` (default) | IAM users |
+| `sso_user` | Identity Center users. Requires **Enable support for AWS IAM Identity Center**. |
+
+Permission set assignments only accept Identity Center users and groups as principals. To fulfill requests for permission sets, choose `sso_user`.
+
+### IAM users (`iam_user`)
+
+#### Required fields
+
+| Field | Description |
+| :--- | :--- |
+| `email` | The user's primary work email. |
+
+#### Optional fields
+
+| Field | Description | Default |
+| :--- | :--- | :--- |
+| `username` | The IAM user name. When it differs from `email`, the email is stored as an IAM tag named `email`. | The value of `email` |
+
+The connector creates the user without a console password.
+
+### Identity Center users (`sso_user`)
+
+#### Required fields
+
+| Field | Description |
+| :--- | :--- |
+| `username` | The Identity Center user name (login). |
+| `given_name` | The user's first name. |
+| `family_name` | The user's last name. |
+| `email` | The user's primary work email. |
+
+#### Optional fields
+
+| Field | Description | Default |
+| :--- | :--- | :--- |
+| `display_name` | The user's display name. | `given_name` followed by `family_name` |
+
+<Note>
+Identity Center has no way to disable a user, so deprovisioning deletes the user permanently.
+</Note>
+
+In both cases, if a user with the same user name already exists, the connector reuses it instead of failing.
+
+### Required permissions
+
+The connector role needs permissions to create and delete accounts:
+
+- **Identity Center setup:** the policy in that tab already includes them.
+- **IAM setup:** include the optional `IAMUserAccountProvisioning` statement from that tab's policy.
+
+<Warning>
+If you change **Account Provisioning Target**, update your account provisioning mappings. Identity Center users need `given_name` and `family_name`, which IAM mappings usually don't include. Without them, account creation fails with an error that names the missing field.
+</Warning>
+
+## AWS STS web identity action
+
+The connector exposes the global `assume_role_with_web_identity` action for
+approved, short-lived AWS credential vending. C1 supplies a request-scoped OIDC
+token and age encryption recipient. The connector exchanges the token with AWS
+STS, encrypts the returned credential envelope before it crosses the connector
+boundary, and returns ciphertext plus expiration and assumed-role audit
+metadata.
+
+The action accepts:
+
+- `role_arn`: the target customer IAM role;
+- `web_identity_token`: a short-lived C1-issued OIDC token;
+- `age_recipient`: the request-scoped public encryption recipient;
+- `session_name`: the AWS audit/session name;
+- `duration_seconds`: 900 through 43,200, also limited by the IAM role; and
+- `policy_json`: an optional restrictive inline session policy.
+
+Before enabling the action, create an IAM OIDC provider for the C1 issuer and a
+role trust policy allowing `sts:AssumeRoleWithWebIdentity`. Restrict the trust
+policy to the documented C1 issuer, intended audience, and tenant/requestor
+subject profile. Do not use a wildcard issuer, audience, or subject. The role's
+permissions policy defines the maximum AWS access; the optional session policy
+can only narrow it further.
+
+Synced IAM role profiles include `aws_max_session_duration_seconds`, the
+provider-observed `MaxSessionDuration` ceiling returned by IAM. C1 must combine
+that ceiling with its own access policy when choosing `duration_seconds`. AWS
+does not expose an authoritative role property that says whether a future
+session will be issued directly or through role chaining; C1 must derive that
+topology from its configured issuance mode and apply the corresponding AWS
+limit.
+
+## AWS STS federation token action
+
+The connector also exposes the global `issue_federation_token` action, which
+calls AWS STS `GetFederationToken` to mint temporary credentials for a named
+federated session. The credentials are returned as encrypted secret data; the
+federated user ARN and ID, the session token size, and the session token
+utilization are returned as ordinary fields.
+
+The action accepts:
+
+- `name`: the federated session name, 2 through 32 characters from
+  `[A-Za-z0-9_+=,.@-]`. It is a label for the session, not a lookup of an
+  existing IAM or Identity Center user;
+- `duration_seconds`: optional, 900 through 129,600 (AWS defaults to 43,200);
+- `policy`: an optional inline session policy, as JSON;
+- `policy_arns`: up to 10 managed policy ARNs from the calling IAM user's own
+  account;
+- `tags`: optional session tags, up to 50 key/value pairs; and
+- `minimum_session_token_size`: optional, 0 through 4,096 bytes.
+
+Two constraints are worth calling out. First, `GetFederationToken` must be
+signed with long-term IAM user keys: a connector running on assumed-role or
+other temporary credentials cannot use this action, and the calling identity
+needs `sts:GetFederationToken`. Second, the issued credentials get no
+permissions at all unless you pass `policy` or `policy_arns` — the session's
+access is the intersection of the IAM user's permissions and the policies
+supplied here.
+
+## Sparse ACLs: Organizations and permission sets as scoped bindings
+
+When both **Enable support for AWS Organizations** and **Enable support for AWS IAM Identity Center** are turned on, the connector also models Identity Center permission set assignments as **Sparse ACL** bindings, alongside the existing flat per-account entitlement model. This introduces four resource types:
+
+- **Organization Root** and **Organizational Unit** — the AWS Organizations hierarchy (Root → OU → Account), synced as read-only navigation/review context. Neither carries bindings of its own.
+- **Permission Set** — a role catalog entry for each Identity Center permission set.
+- **Permission Set Assignment** — one binding per (permission set, account) pair that's actually assigned, listing the users and groups granted that permission set on that account. Group grants expand to their members.
+
+Instead of one row per (account, permission set, user) combination, reviewers see "Permission Set X on Account Y" as a single item, with the account's place in the AWS Organizations hierarchy shown for context.
+
+These four resource types are **opt-in** on the C1 platform: even with both checkboxes enabled above, you must separately opt in to each resource type before C1 begins syncing it. Until you opt in, the connector keeps syncing the existing flat account/permission-set entitlement model unchanged.
+
+Syncing the Organization Root / Organizational Unit hierarchy also requires the `organizations:ListRoots` and `organizations:ListOrganizationalUnitsForParent` permissions (see the IAM policy in the Identity Center setup tab below). If these permissions are missing, the connector logs a warning and skips the OU hierarchy rather than failing the sync — accounts continue to sync without OU grouping.
+
+## IAM policies as resources
+
+The connector syncs AWS IAM policies as resources in their own right, alongside the identities they're attached to:
+
+- **IAM managed policies** — both customer-managed and AWS-managed policies. AWS-managed policies (`arn:aws:iam::aws:policy/...`) are global objects shared by every account, so they're synced once rather than per account.
+- **Inline policies** — policies embedded directly in an IAM user, role, or group, and the inline policy attached to an Identity Center permission set.
+
+Each policy resource carries its policy document (the JSON that defines which actions the policy allows or denies) as a resource attribute, so reviewers can see what a policy actually grants instead of only its name.
+
+Syncing policy documents requires the policy read permissions listed in the IAM policies below (`iam:GetPolicy`, `iam:GetPolicyVersion`, and the `iam:Get*Policy` / `iam:List*Policies` actions). If these permissions are missing, the connector logs a warning and syncs the policy resources without their document contents rather than failing the sync — so a policy that appears with no document is usually a missing-permission symptom rather than an empty policy.
+
+## IAM user account identity
+
+An IAM user name is only unique within its own AWS account, so two accounts can each hold an unrelated `admin`. Every IAM user carries the account it belongs to on its profile:
+
+- `aws_account_id` — the 12-digit account ID, taken from the user's ARN.
+- `aws_account_name` — the account's name, when the connector can read one.
+
+When a sync covers more than one account, C1 also qualifies the user's display name with its account, as `admin (Production)`. That happens when Organizations support is enabled — and, if Identity Center is enabled alongside it, when **Cross-account IAM** is also on, since that combination otherwise syncs IAM users from the connector's own account only. Any sync that covers a single account leaves display names unqualified. Newly provisioned IAM users are labeled the same way as synced ones.
+
+The connector reads account names from `organizations:ListAccounts` when Organizations support is enabled, and otherwise from `iam:ListAccountAliases`. Neither is required: an account whose name cannot be read falls back to its ID, as `admin (123456789012)`, and the sync succeeds either way.
+
+## IAM user last login and access key activity
+
+For an IAM user, **Last Login** is the most recent of password-based AWS sign-in (`PasswordLastUsed`) and access-key use when access-key activity is available. Password sign-in includes the AWS Management Console and can also include other AWS websites, such as AWS Marketplace. The two signals stay separate on the profile so reviewers can tell a console sign-in apart from programmatic key activity.
+
+- `password_last_used` — the password-based AWS sign-in timestamp.
+- `access_key_last_used` — the most recent use across all of the user's access keys.
+- `access_key_activity_status` — `available` when all required access-key lookups completed, or `unavailable` when AWS denied a lookup or the user or an access key disappeared during the lookup. When unavailable, the connector omits `access_key_last_used` and **Last Login** but preserves `password_last_used`. Throttling, AWS service failures, and other unexpected lookup errors fail the sync rather than setting `unavailable`.
+
+Populating `access_key_last_used` requires `iam:ListAccessKeys` and `iam:GetAccessKeyLastUsed`; it does not require **Sync secrets**.
+
+When access-key activity is available, C1 reports **Last Login** as the newer of the password and access-key timestamps. If access-key activity is unavailable, the connector preserves `password_last_used` on the profile but leaves **Last Login** unset rather than presenting an incomplete timestamp as authoritative. A missing password date does not mean the user has no console password; use `console_access_status` for that distinction.
+
+<Note>
+Leaving **Last Login** unset does not erase a **Last Login** that C1 already recorded for that user. A user who synced earlier with readable access-key activity keeps that earlier date on display while `access_key_activity_status` is `unavailable`. Check that field to tell whether the latest sync could read access-key activity: when it is `unavailable`, read the displayed **Last Login** as the last activity C1 was able to see, not as confirmation of current activity.
+</Note>
+
+Per-key detail lives on the access key itself, on the [Inventory page](/product/admin/inventory):
+
+- **Last used**, together with `last_used_service` and `last_used_region` — what the key was calling and from where. For a key with no tracked use, AWS returns a null date and `"N/A"` placeholders; the connector omits those values.
+- `last_used_status` — `available` when AWS answered the per-key activity lookup, or `unavailable` when it denied the lookup or the key disappeared during it. A key AWS confirms has never been used reports `available` with no **Last used** value, so a key whose activity C1 is not allowed to read is never mistaken for a dormant one. Throttling, AWS service failures, and other unexpected last-used lookup errors fail the sync rather than setting `unavailable`.
+- **Status** — Active or Inactive. Inactive keys are synced with a disabled status so reviewers can tell them apart from active keys. Inactive keys can be reactivated; reviewers decide whether to delete them.
+
+Two optional settings gate parts of this, and both are off by default:
+
+- **Sync secrets** — without it no access keys are synced, so none of the per-key detail above appears.
+- **Sync IAM User Console Access** (`BATON_SYNC_IAM_USER_CONSOLE_ACCESS`) — reports `console_access_status` as `enabled` when AWS returns a login profile, `disabled` when no login profile exists, or `unavailable` when AWS denies the lookup. The connector includes `console_access_enabled`, `password_reset_required`, and `login_profile_created_at` only when the state is known. It is off by default because it costs one `iam:GetLoginProfile` call per IAM user and requires `iam:GetLoginProfile` on the connector role. This setting detects an IAM console password; it does not detect access through Identity Center or an assumed role.
+
+- **Sync Resource Tags** (`BATON_SYNC_RESOURCE_TAGS`) — without it the `aws_tags` profile field on accounts, IAM users, and IAM roles is empty. It is off by default because tags are not returned by any `List*` call, so it costs at least one extra call per resource (`organizations:ListTagsForResource`, `iam:ListUserTags`, `iam:ListRoleTags`). The 50-tag quota covers only user-created tags — AWS-reserved `aws:` system tags are additional — so tags are read across pages. `organizations:ListTagsForResource` is throttled at 10 requests/second per account, which is the practical cost in a large organization. A missing tag permission fails the sync with a `PermissionDenied` naming the action to grant, rather than quietly syncing untagged resources: enabling this setting is an explicit request for tags, so losing them silently would leave policy rules evaluating against tags that are not there.
+
+IAM user **Last Login** does not depend on either optional setting.
+
+Identity Center user Last Login uses a separate CloudTrail event feed. Enable Organizations support, Identity Center support, and **Sync SSO User Last Login** (`BATON_SYNC_SSO_USER_LAST_LOGIN`), and grant `cloudtrail:LookupEvents` to report Identity Center sign-ins. This setting is also off by default and does not affect IAM user Last Login or access key activity.
 
 ## Gather AWS credentials
 
@@ -48,9 +251,9 @@ Follow the relevant set of instructions below to set up the AWS connector for IA
 <Tab title="IAM setup">
 ### IAM setup: Gather credentials that support syncing child account data
 
-To sync IAM data (like users, roles, and groups) from multiple AWS child accounts, C1 uses a secure, read-only mechanism called **cross-account access**. This setup works by allowing a central role in your root account to temporarily assume a specific role in each child account. This method ensures that the connector can gather the necessary data without storing credentials or requiring permanent access.
+To sync IAM data (like users, roles, and groups) from multiple AWS child accounts, C1 uses a secure, read-only mechanism called **cross-account access**. When **Sync secrets** is enabled, this also syncs access keys from each child account. This setup works by allowing a central role in your root account to temporarily assume a specific role in each child account. This method ensures that the connector can gather the necessary data without storing credentials or requiring permanent access.
 
-If you're using this setup, make sure to click **Enable support for AWS Organizations** when setting up the connector in the C1 web UI. You may also enable **Enable support for AWS IAM Identity Center** at the same time. By default, enabling Identity Center alongside Organizations syncs only Identity Center data (users, groups, permission sets, account assignments) and skips cross-account IAM. To also sync IAM users, roles, and groups from every child account in this combined mode, additionally enable **Also sync cross-account IAM when Identity Center is enabled**. This flag is off by default so existing Identity Center deployments don't suddenly require child-account `sts:AssumeRole` access.
+If you're using this setup, make sure to click **Enable support for AWS Organizations** when setting up the connector in the C1 web UI. You may also enable **Enable support for AWS IAM Identity Center** at the same time. By default, enabling Identity Center alongside Organizations syncs only Identity Center data (users, groups, permission sets, account assignments) and skips cross-account IAM. To also sync IAM users, roles, and groups — plus access keys when **Sync secrets** is enabled — from every child account in this combined mode, additionally enable **Also sync cross-account IAM when Identity Center is enabled**. This flag is off by default so existing Identity Center deployments don't suddenly require child-account `sts:AssumeRole` access.
 
 **In order to use the connector to gather IAM AWS data, you'll need to configure each sub-account to have a role with a trust policy.** There are two options here:
 
@@ -64,23 +267,26 @@ AWS [requires the use of External IDs](https://docs.aws.amazon.com/IAM/latest/Us
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **AWS v2** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new AWS connector:
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
+
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     Find the **Settings** area of the page and click **Edit**.
@@ -146,7 +352,7 @@ This custom role acts as a bridge, allowing C1 to securely access your child acc
 
 #### Grant permission for data sync
 
-Next, you will create an inline policy to define the specific data this role can gather from the child account. These are read-only permissions that enable C1 to securely sync your IAM data.
+Next, you will create an inline policy to define the specific data this role can gather from the child account. These are read-only permissions that enable C1 to securely sync your IAM data, except the optional `IAMUserAccountProvisioning` statement, which lets C1 create and delete IAM users. Omit it if you don't use account provisioning.
 
 <Steps>
     <Step>
@@ -169,7 +375,10 @@ Next, you will create an inline policy to define the specific data this role can
             "iam:GetGroup",
             "iam:GetRole",
             "iam:ListAccessKeys",
-            "iam:GetAccessKeyLastUsed"
+            "iam:GetAccessKeyLastUsed",
+            "iam:GetLoginProfile",
+            "iam:ListUserTags",
+            "iam:ListRoleTags"
           ],
           "Resource": "*"
         },
@@ -178,7 +387,8 @@ Next, you will create an inline policy to define the specific data this role can
           "Effect": "Allow",
           "Action": [
             "organizations:ListAccounts",
-            "organizations:DescribeOrganization"
+            "organizations:DescribeOrganization",
+            "organizations:ListTagsForResource"
           ],
           "Resource": "*"
         },
@@ -187,6 +397,53 @@ Next, you will create an inline policy to define the specific data this role can
           "Effect": "Allow",
           "Action": [
             "iam:ListAccountAliases"
+          ],
+          "Resource": "*"
+        },
+        {
+          "Sid": "SyncIAMPolicyDocuments",
+          "Effect": "Allow",
+          "Action": [
+            "iam:ListPolicies",
+            "iam:GetPolicy",
+            "iam:GetPolicyVersion",
+            "iam:ListUserPolicies",
+            "iam:ListRolePolicies",
+            "iam:ListGroupPolicies",
+            "iam:GetUserPolicy",
+            "iam:GetRolePolicy",
+            "iam:GetGroupPolicy",
+            "iam:ListAttachedUserPolicies",
+            "iam:ListAttachedRolePolicies",
+            "iam:ListAttachedGroupPolicies"
+          ],
+          "Resource": "*"
+        },
+        {
+          "Sid": "IAMUserAccountProvisioning",
+          "Effect": "Allow",
+          "Action": [
+            "iam:CreateUser",
+            "iam:TagUser",
+            "iam:GetUser",
+            "iam:ListAccessKeys",
+            "iam:ListUserPolicies",
+            "iam:ListAttachedUserPolicies",
+            "iam:ListGroupsForUser",
+            "iam:ListMFADevices",
+            "iam:ListSigningCertificates",
+            "iam:ListSSHPublicKeys",
+            "iam:ListServiceSpecificCredentials",
+            "iam:DeactivateMFADevice",
+            "iam:DeleteAccessKey",
+            "iam:DeleteLoginProfile",
+            "iam:DeleteServiceSpecificCredential",
+            "iam:DeleteSigningCertificate",
+            "iam:DeleteSSHPublicKey",
+            "iam:DeleteUserPolicy",
+            "iam:DetachUserPolicy",
+            "iam:RemoveUserFromGroup",
+            "iam:DeleteUser"
           ],
           "Resource": "*"
         }
@@ -204,20 +461,43 @@ Next, you will create an inline policy to define the specific data this role can
     * iam:GetGroup: Required to see which users belong to which groups. ListGroups only provides the group names, while GetGroup identifies the specific members.
     * iam:GetRole: Allows C1 to retrieve detailed information about specific roles, including their trust relationships.
 
-    **Optional: Security & Audit Insights** Include these permissions if you want C1 to sync access key metadata.
+    **Access key activity** These permissions populate `access_key_last_used` on each IAM user. Enable **Sync secrets** to also sync each key as its own secret resource with status and per-key activity. For Organizations sync, the assumed role in every member account needs these permissions so member-account keys are included.
 
-    * iam:ListAccessKeys and iam:GetAccessKeyLastUsed: These allow C1 to gather data on the status of your IAM access keys, such as when they were last used. This is useful for identifying unused or stale credentials.
+    * iam:ListAccessKeys and iam:GetAccessKeyLastUsed: These allow C1 to gather access key metadata, including when each key was last used. This is useful for identifying unused or stale credentials.
 
        Note that C1 only retrieves metadata for auditing; it does not store or access the secret access keys themselves.
 
+    **Optional: IAM User Console Access** The JSON above includes this permission. It is used only when **Sync IAM User Console Access** (`BATON_SYNC_IAM_USER_CONSOLE_ACCESS`) is enabled. The flag is off by default because it makes one `iam:GetLoginProfile` call per IAM user.
+
+    * iam:GetLoginProfile: Allows C1 to see whether each IAM user has a console login profile, and whether a password reset is required.
+
+    **Optional: Resource Tags** The JSON above includes these permissions. They are used only when **Sync Resource Tags** (`BATON_SYNC_RESOURCE_TAGS`) is enabled. The flag is off by default because it makes at least one extra call per account, IAM user, and IAM role. If you enable it, these permissions are required — the sync fails without them rather than silently omitting tags.
+
+    * iam:ListUserTags and iam:ListRoleTags: Allow C1 to read the tags on each IAM user and role. The `ListUsers` and `ListRoles` responses do not include tags, so these per-resource calls are the only source.
+    * organizations:ListTagsForResource: Allows C1 to read the tags on each AWS account. The `ListAccounts` response has no tags field at all.
+
     **Optional: AWS Organizations Support** Include these permissions if you enable the "Enable support for AWS Organizations" checkbox in the C1 UI.
 
-    * organizations:ListAccounts: Allows the connector to discover all accounts within your AWS Organization.
+    * organizations:ListAccounts: Allows the connector to discover all accounts within your AWS Organization. It also supplies each account's name, which the connector uses to label IAM users (see below).
     * organizations:DescribeOrganization: Provides high-level details about your organization to ensure proper mapping.
 
     **Optional: Descriptive Account Aliases**
 
-    * iam:ListAccountAliases: Include this if you prefer to use human-readable account aliases (for example, "Production-Environment") in the C1 UI instead of 12-digit numeric AWS account IDs.
+    * iam:ListAccountAliases: Include this if you prefer to use human-readable account aliases (for example, "Production-Environment") in the C1 UI instead of 12-digit numeric AWS account IDs. When Organizations is not enabled, this is also where the connector reads the account name it labels IAM users with; granting it to the assumed role in each member account gives those users a name too.
+
+    **Optional: IAM Policies as Resources** Include these permissions if you want C1 to sync IAM managed policies and inline policies as resources, along with their policy documents. See [IAM policies as resources](#iam-policies-as-resources) above.
+
+    * iam:ListPolicies, iam:GetPolicy, and iam:GetPolicyVersion: Allow C1 to discover managed policies and read the JSON document of each policy's default version.
+    * iam:ListUserPolicies, iam:ListRolePolicies, and iam:ListGroupPolicies: Allow C1 to discover the inline policies embedded in each IAM user, role, and group.
+    * iam:GetUserPolicy, iam:GetRolePolicy, and iam:GetGroupPolicy: Allow C1 to read the JSON document of each inline policy.
+    * iam:ListAttachedUserPolicies, iam:ListAttachedRolePolicies, and iam:ListAttachedGroupPolicies: Allow C1 to see which managed policies are attached to which users, roles, and groups.
+
+       If these permissions are omitted, the connector still syncs successfully — policy resources are either skipped or synced without their document contents.
+
+    **Optional: IAM user account provisioning** Include the `IAMUserAccountProvisioning` statement only if you want C1 to create and delete IAM users. See [Account provisioning](#account-provisioning).
+
+    * iam:CreateUser, iam:TagUser, and iam:GetUser: Create the IAM user, store its email as a tag when the user name differs from it, and find an existing user with the same name.
+    * The iam:List…, iam:Delete…, iam:Detach…, iam:DeactivateMFADevice, and iam:RemoveUserFromGroup actions: Remove the user's credentials, policies, and group memberships, which AWS requires before iam:DeleteUser can delete the user.
     </Step>
     <Step>
         Click **Review Policy**.
@@ -244,23 +524,26 @@ AWS [requires the use of External IDs](https://docs.aws.amazon.com/IAM/latest/Us
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **AWS v2** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new AWS connector:
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren’t yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
+
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     Find the **Settings** area of the page and click **Edit**.
@@ -335,7 +618,9 @@ The permissions policy below is broken into several sections to align with these
 	    {
 	      "Action": [
 	        "iam:GetGroup",
-	        "iam:GetAccessKeyLastUsed",  
+	        "iam:GetAccessKeyLastUsed",
+	        "iam:GetLoginProfile",
+	        "iam:GetRole",
 	        "iam:ListAccountAliases",
 	        "iam:ListGroups",
 	        "iam:ListRoles",
@@ -344,14 +629,23 @@ The permissions policy below is broken into several sections to align with these
 	        "identitystore:ListGroupMemberships",
 	        "identitystore:ListGroups",
 	        "identitystore:ListUsers",
+	        "organizations:DescribeAccount",
+	        "organizations:DescribeOrganization",
 	        "organizations:ListAccounts",
+	        "organizations:ListParents",
 	        "sso:DescribePermissionSet",
 	        "sso:GetInlinePolicyForPermissionSet",
 	        "sso:ListAccountAssignments",
+	        "sso:ListCustomerManagedPolicyReferencesInPermissionSet",
 	        "sso:ListInstances",
 	        "sso:ListManagedPoliciesInPermissionSet",
 	        "sso:ListPermissionSets",
 	        "sso:ListPermissionSetsProvisionedToAccount",
+	        "organizations:ListRoots",
+	        "organizations:ListOrganizationalUnitsForParent",
+	        "organizations:ListTagsForResource",
+	        "iam:ListUserTags",
+	        "iam:ListRoleTags",
 	        "iam:GetUser",
 	        "iam:ListAccessKeys",
 	        "iam:ListSigningCertificates",
@@ -365,6 +659,14 @@ The permissions policy below is broken into several sections to align with these
 	      "Effect": "Allow",
 	      "Resource": "*",
 	      "Sid": "ConductorOneReadAccess"
+	    },
+	    {
+	      "Action": [
+	        "cloudtrail:LookupEvents"
+	      ],
+	      "Effect": "Allow",
+	      "Resource": "*",
+	      "Sid": "SSOUserLastLogin"
 	    },
 	    {
 	      "Action": [
@@ -403,7 +705,6 @@ The permissions policy below is broken into several sections to align with these
 	        "iam:DeleteRole",
 	        "iam:DeleteRolePolicy",
 	        "iam:DetachRolePolicy",
-	        "iam:GetRole",
 	        "iam:ListAttachedRolePolicies",
 	        "iam:ListRolePolicies",
 	        "iam:PutRolePolicy",
@@ -417,8 +718,41 @@ The permissions policy below is broken into several sections to align with these
 	      "Effect": "Allow",
 	      "Action": [
 	        "iam:ListRoles",
-	        "iam:ListPolicies",
-	        "iam:ListAccessKeys"
+	        "iam:ListPolicies"
+	      ],
+	      "Resource": "*"
+	    },
+	    {
+	      "Sid": "SyncIAMPolicyDocuments",
+	      "Effect": "Allow",
+	      "Action": [
+	        "iam:GetPolicy",
+	        "iam:GetPolicyVersion",
+	        "iam:ListUserPolicies",
+	        "iam:ListRolePolicies",
+	        "iam:ListGroupPolicies",
+	        "iam:GetUserPolicy",
+	        "iam:GetRolePolicy",
+	        "iam:GetGroupPolicy",
+	        "iam:ListAttachedUserPolicies",
+	        "iam:ListAttachedRolePolicies",
+	        "iam:ListAttachedGroupPolicies"
+	      ],
+	      "Resource": "*"
+	    },
+	    {
+	      "Sid": "IAMPolicyProvisioning",
+	      "Effect": "Allow",
+	      "Action": [
+	        "iam:AttachUserPolicy",
+	        "iam:AttachRolePolicy",
+	        "iam:AttachGroupPolicy",
+	        "iam:DetachUserPolicy",
+	        "iam:DetachRolePolicy",
+	        "iam:DetachGroupPolicy",
+	        "iam:DeleteUserPolicy",
+	        "iam:DeleteRolePolicy",
+	        "iam:DeleteGroupPolicy"
 	      ],
 	      "Resource": "*"
 	    },
@@ -444,10 +778,16 @@ The permissions policy below is broken into several sections to align with these
 	**Section 1: Read-only access (“C1ReadAccess”)**
 	This group of permissions is the minimum required for C1 to discover and sync your Identity Center users, groups, and permission sets. These are strictly read-only permissions.
 	- `iam:CreateUser`: This permission is required to provision IAM user accounts.
-	- `iam:List..., iam:GetGroup`: These are standard IAM permissions for listing users, groups, and roles. They are necessary to identify resources within your AWS account. iam:GetGroup provides the members of a group.
+	- `iam:List..., iam:GetGroup`: These are standard IAM permissions for listing and retrieving users, groups, and roles. They are necessary to identify resources within your AWS account. `iam:GetGroup` provides the members of a group.
+	- `iam:GetRole`: **Recommended**, used to read a role's trust policy when syncing grants for that role. If omitted, the connector logs a warning and skips trust-policy grants for that role instead of failing.
 	- `identitystore:List...`: These permissions are specific to AWS IAM Identity Center. They allow C1 to list and read information about your users and groups as they are defined within the Identity Center.
-	- `organizations:ListAccounts`: This permission is required to list all the accounts within your AWS Organization, enabling C1 to understand your account structure.
+	- `organizations:ListAccounts`: This permission allows C1 to list all accounts within your AWS Organization.
+	- `organizations:DescribeOrganization`: Not currently used by the connector; included for parity with the rest of this policy and to reserve it in case it's needed in the future.
+	- `organizations:ListParents`: **Recommended**, only needed to re-parent accounts onto their Organizational Unit for the Sparse ACLs by-inheritance hierarchy. If omitted, accounts sync flat without OU grouping instead of failing.
+	- `organizations:DescribeAccount`: **Recommended**, enables proactive validation of account status before creating assignments. If omitted, the connector proceeds anyway and surfaces a less clear error for suspended accounts.
 	- `sso:List..., sso:Describe..., sso:Get...`: These permissions allow C1 to list your permission sets, see how they are assigned to accounts and users, and read the inline and managed IAM policies attached to each permission set.
+	- `cloudtrail:LookupEvents`: **Optional**, only needed when Organizations support, Identity Center support, and **Sync SSO User Last Login** are all enabled. The JSON above includes it so the connector can read Identity Center sign-in events in that configuration.
+	- `organizations:ListRoots, organizations:ListOrganizationalUnitsForParent`: **Optional**, only needed for the Sparse ACLs Organization Root / Organizational Unit hierarchy (see [Sparse ACLs](#sparse-acls-organizations-and-permission-sets-as-scoped-bindings) above). If omitted, the connector logs a warning and skips the OU hierarchy instead of failing.
 	- `iam:GetUser, and various iam:List... permissions`: These permissions are necessary for C1 to first retrieve all associated credentials and metadata for an IAM user before a complete deletion can be performed.
 	**Section 2: Provisioning access (“C1ProvisionAccess”)**
 	This group of permissions is only required if you want to provision (create or delete) user assignments in AWS, including managing IAM users directly. For example, if you plan to use C1 to add a user to a group, assign a permission set to a user, create an IAM user, or fully delete an IAM user, you will need to include these permissions.
@@ -459,14 +799,17 @@ The permissions policy below is broken into several sections to align with these
 	- `iam:TagUser`: This permission is required to add tags to a newly created IAM user.
 	**Section 3: Access to IAM Identity Center-provisioned roles (“AccessToSSOProvisionedRoles”)**
 	This group of permissions allows C1 to inspect and manage the AWS-managed roles created by IAM Identity Center in your accounts. This is crucial for understanding how permission sets are being applied.
-	- `iam:AttachRolePolicy, iam:DeleteRole, iam:GetRole, etc.`: These are permissions to manage IAM roles. The key detail is the Resource constraint: `arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*`. This ensures that C1 can only interact with roles created and managed by the AWS IAM Identity Center service itself, preventing it from modifying other roles in your account.
+	- `iam:AttachRolePolicy, iam:DeleteRole, etc.`: These are permissions to manage IAM roles. The key detail is the Resource constraint: `arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*`. This ensures that C1 can only modify roles created and managed by the AWS IAM Identity Center service itself, preventing it from modifying other roles in your account. Note that read-only access (`iam:GetRole`) is granted separately in Section 1 for all roles.
 	**Section 4: Other permissions**
 	These are supporting permissions that enable specific features or functionality. Some of the permissions listed here can be omitted if your particular use case doesn’t require the data they pull in to C1.
-	- `IAMListPermissions`: This section allows C1 to sync data on access keys. C1 does not store or access the access keys. If you do not want to sync access key data, you can omit this section.
-	- `sts:AssumeRole`: **This permission is required when AWS Organizations support is enabled and the connector is doing cross-account IAM sync.** That covers two cases: Organizations on with Identity Center off, and Organizations on with Identity Center on plus the "Also sync cross-account IAM" flag turned on. It lets C1 assume the `OrganizationAccountAccessRole` in your child accounts so it can discover and sync resources across your AWS Organization. It can be omitted if AWS Organizations support is disabled, or if Identity Center is on without the cross-account IAM flag.
+	- `IAMListPermissions`: This section adds supplementary IAM role and managed-policy listing in the management account. Access key activity is provided by `iam:ListAccessKeys` and `iam:GetAccessKeyLastUsed` in the `ConductorOneReadAccess` statement above.
+	- `sts:AssumeRole`: **This permission is required when AWS Organizations support is enabled and the connector is doing cross-account IAM sync.** That covers two cases: Organizations on with Identity Center off, and Organizations on with Identity Center on plus the "Also sync cross-account IAM" flag turned on. It lets C1 assume the `OrganizationAccountAccessRole` in your child accounts so it can discover and sync resources across your AWS Organization, including member-account access keys when **Sync secrets** is enabled. It can be omitted if AWS Organizations support is disabled, or if Identity Center is on without the cross-account IAM flag.
 	- `iam:GetSAMLProvider`: This is a necessary permission to read the configuration of the SAML provider that AWS IAM Identity Center uses for single sign-on.
 	- The permissions listed in the `"Sid": "IAMListPermissions"` and `"Sid": "AccessToSSOProvisiondRoles"` sections are required only if you want to use C1 to create assignments in the AWS Organization’s management account. In certain cases, you may also need to add `iam:UpdateSAMLProvider` to these sections.
-	- The `iam:GetAccessKeyLastUsed` permission is only needed if you want C1 to sync access key secret data.
+	- `IAMPolicyProvisioning`: **Optional**, only needed to grant and revoke IAM managed policies and to delete inline policies from C1. These permissions let the role attach any policy to any IAM user, group or role, so include them only if you provision IAM policies.
+	- `iam:ListAccessKeys` and `iam:GetAccessKeyLastUsed` let C1 report the most recent access key activity on each IAM user. Enable **Sync secrets** to also sync each key as its own secret resource with per-key activity. When cross-account IAM sync is active, grant both actions to the assumed role in every member account.
+	- `iam:GetLoginProfile` is only needed when **Sync IAM User Console Access** is enabled. It lets C1 report whether an IAM user has a console password.
+	- `organizations:ListTagsForResource`, `iam:ListUserTags` and `iam:ListRoleTags` are only needed when **Sync Resource Tags** is enabled. They let C1 read the tags on each account, IAM user and IAM role. None of the `List*` calls return tags, so these are the only source. If the setting is on and a permission is missing, the sync fails rather than silently omitting tags.
     </Step>
     <Step>
     Click **Review Policy**.
@@ -514,10 +857,22 @@ The permissions policy below is broken into several sections to align with these
     **Optional.** Click to **Enable support for AWS IAM Identity Center** and select the region for AWS IAM Identity Center from the dropdown.
     </Step>
     <Step>
-    **Optional.** To enable C1 to sync the statuses of Identity Center accounts, click to **Enable usage of the AWS IAM Identity Center SCIM API** and enter the SCIM endpoint and access token in the relevant fields.
+    **Optional.** If both Organizations support and Identity Center support are enabled, enable **Also sync cross-account IAM when Identity Center is enabled** to sync IAM resources from member accounts.
     </Step>
     <Step>
-    **Optional.** Enable **Sync secrets** to display them on the [Inventory page](/product/admin/inventory).
+    **Optional.** Enable **Sync secrets** to display them on the [Inventory page](/product/admin/inventory). When cross-account IAM sync is active, this includes access keys from member accounts.
+    </Step>
+    <Step>
+    **Optional.** Enable **Sync IAM User Console Access** to report whether each IAM user has a console password. The connector role must include `iam:GetLoginProfile`.
+    </Step>
+    <Step>
+    **Optional.** Enable **Sync Resource Tags** to publish AWS tags on accounts, IAM users and IAM roles as an `aws_tags` profile field, usable in policy rules. The connector role must include `organizations:ListTagsForResource`, `iam:ListUserTags` and `iam:ListRoleTags`. This adds at least one API call per account, user and role.
+    </Step>
+    <Step>
+    **Optional.** If both Organizations support and Identity Center support are enabled, enable **Sync SSO User Last Login** to report Identity Center sign-ins. The connector role must include `cloudtrail:LookupEvents`.
+    </Step>
+    <Step>
+    **Optional.** Choose **Account Provisioning Target**: `iam_user` (default) creates IAM users; `sso_user` creates Identity Center users and requires **Enable support for AWS IAM Identity Center**. See [Account provisioning](#account-provisioning).
     </Step>
     <Step>
     Click **Save**.
@@ -536,39 +891,41 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-aws): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-aws): For stable binaries (Windows/Linux/macOS) and container images.
 
-* [GitHub repository](https://github.com/conductorone/baton-aws): Access the source code, report issues, or contribute to the project.
 
 ### Step 1: Set up a new AWS connector
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **Baton** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new AWS connector:
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     In the **Settings** area of the page, click **Edit**.
     </Step>
     <Step>
     Click **Rotate** to generate a new Client ID and Secret.
-	Carefully copy and save these credentials. We'll use them in Step 2.
+
+    Carefully copy and save these credentials. We'll use them in Step 2.
     </Step>
 </Steps>
 
@@ -604,23 +961,101 @@ stringData:
   BATON_GLOBAL_AWS_SSO_ENABLED: true
   BATON_GLOBAL_AWS_SSO_REGION: <Region for SSO identities (default is "us-east-1")>
 
+  # Optional: With Organizations and Identity Center enabled, also sync IAM
+  # users, roles, and groups from member accounts
+  BATON_GLOBAL_AWS_CROSS_ACCOUNT_IAM_ENABLED: true
+
+  # Optional: Sync access keys as secret resources on the Inventory page
+  # Includes member-account keys whenever cross-account IAM sync is active
+  BATON_SYNC_SECRETS: true
+
+  # Optional: Report whether IAM users have a console password
+  # Requires iam:GetLoginProfile
+  BATON_SYNC_IAM_USER_CONSOLE_ACCESS: true
+
+  # Optional: Report Identity Center user Last Login from CloudTrail
+  # Requires Organizations and Identity Center support plus cloudtrail:LookupEvents
+  BATON_SYNC_SSO_USER_LAST_LOGIN: true
+
+  # Optional: Publish AWS resource tags as the aws_tags profile field
+  # Requires organizations:ListTagsForResource, iam:ListUserTags, iam:ListRoleTags
+  BATON_SYNC_RESOURCE_TAGS: true
+
   # Optional: Choose which AWS user type C1 should create when provisioning accounts.
   # "iam_user" (default) creates IAM users. "sso_user" creates AWS Identity Center
   # (SSO) users via the Identity Store API. Only one path is active at a time per
   # connector instance, so a single instance cannot provision both IAM and SSO users.
   BATON_CREATE_ACCOUNT_RESOURCE_TYPE: sso_user
-
-  # Optional: Include to enable C1 to sync the statuses of Identity Center accounts
-  BATON_SCIM_ENABLED: true
-  BATON_SCIM_ENDPOINT: <SCIM endpoint>
-  BATON_SCIM_TOKEN: <SCIM access token>
 ```
 
 If support for AWS Organizations is enabled, the IAM Role must be created in the management (formerly called master) account of the AWS Organization. If the IAM Role is created on a member account and support for AWS Organizations is enabled, the integration will return a 400 error.
 
 The `identitystore:CreateUser` and `identitystore:DeleteUser` actions in the SSO policy below are only exercised when `BATON_CREATE_ACCOUNT_RESOURCE_TYPE=sso_user`. They are listed in the policy regardless so an operator who later switches the target does not need to re-grant the role.
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+#### AWS China (aws-cn) partition
+
+The connector supports the `aws-cn` partition (regions `cn-north-1` and `cn-northwest-1`) **self-hosted only**.
+
+`sts:AssumeRole` cannot cross AWS partitions, so the C1-hosted path — which chains from a
+ConductorOne binding account in the commercial partition into your role — can never reach an
+`aws-cn` account. A China deployment must therefore run in your own environment with credentials
+that already live in the China partition:
+
+- **Static China-partition access keys**, via `BATON_GLOBAL_ACCESS_KEY_ID` / `BATON_GLOBAL_SECRET_ACCESS_KEY`, or
+- **IRSA** inside a China-region EKS cluster, with `BATON_ROLE_ARN` set and `BATON_GLOBAL_ROLE_ARN` left unset (single-hop assume role).
+
+Set the regions to China regions so endpoints resolve to `*.amazonaws.com.cn` and credentials are
+signed for the right partition:
+
+IRSA (single-hop assume role):
+
+```yaml expandable
+  BATON_ROLE_ARN: arn:aws-cn:iam::<account id>:role/<role name>
+  BATON_GLOBAL_REGION: cn-north-1
+  # Only when Identity Center support is enabled
+  BATON_GLOBAL_AWS_SSO_REGION: cn-north-1
+```
+
+Static China-partition access keys (no role ARN):
+
+```yaml expandable
+  BATON_GLOBAL_ACCESS_KEY_ID: <access key id>
+  BATON_GLOBAL_SECRET_ACCESS_KEY: <secret access key>
+  BATON_GLOBAL_REGION: cn-north-1
+  # Only when Identity Center support is enabled
+  BATON_GLOBAL_AWS_SSO_REGION: cn-north-1
+```
+
+The connector rejects a configuration that mixes partitions at startup rather than failing later
+with an opaque signature error. It takes the partition from `BATON_ROLE_ARN` when one is set and
+from `BATON_GLOBAL_REGION` otherwise, then requires `BATON_GLOBAL_REGION` — and, when
+`BATON_GLOBAL_AWS_SSO_ENABLED` is set, `BATON_GLOBAL_AWS_SSO_REGION` — to be in that same partition.
+`BATON_GLOBAL_ROLE_ARN` (two-hop mode) must be in it too.
+
+Only the `aws` and `aws-cn` partitions are accepted. A `BATON_ROLE_ARN` in any other partition —
+GovCloud (`aws-us-gov`) or the ISO partitions — is rejected at startup regardless of
+`BATON_USE_ASSUME`. Earlier releases only checked the role ARN's partition when
+`BATON_USE_ASSUME` was set, so a GovCloud role ARN with static credentials would load and then
+construct commercial-partition ARNs; it now fails immediately with the partition named.
+
+Always set `BATON_GLOBAL_REGION` on the static-key shape. It is the only partition signal the
+connector has there, and leaving it empty means the AWS SDK resolves a region from the ambient
+environment that the startup check cannot see. Note in particular that
+`BATON_GLOBAL_AWS_SSO_REGION` defaults to `us-east-1`, so enabling Identity Center without setting
+it is a partition mismatch the connector will now reject at startup.
+
+Two things to confirm against your own account before rolling out:
+
+- **IAM Identity Center availability.** The AWS SDK carries `cn-north-1` and `cn-northwest-1`
+  endpoints for `identitystore` and `sso-admin`, but check the China region service list for your
+  account rather than assuming the API surface is enabled for you. Leave
+  `BATON_GLOBAL_AWS_SSO_ENABLED` unset if it is not.
+- **Identity Center last login.** `BATON_SYNC_SSO_USER_LAST_LOGIN` filters CloudTrail on the
+  `sso.amazonaws.com` event source. Event sources are partition-independent, so this is expected
+  to work unchanged — but verify events are actually returned, since a mismatch surfaces as an
+  empty last-login result rather than an error.
+
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -662,7 +1097,7 @@ spec:
     Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
     </Step>
     <Step>
-    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the AWS connector to. AWS data should be found on the **Entitlements** and **Accounts** tabs.
+    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the AWS connector to. AWS data should be found on the **Entitlements** and **Accounts** tabs.
     </Step>
 </Steps>
 
@@ -677,10 +1112,7 @@ spec:
 
 <Steps>
     <Step>
-    Log into [C1](https://accounts.conductor.one/accounts).
-    </Step>
-    <Step>
-    Click **Connectors** > **AWS Connector**.
+    In C1, click **Connectors** > **AWS Connector**.
     </Step>
     <Step>
     Copy and save the **External ID** populated in the **External ID** field. We'll use this in Step 2.
@@ -723,6 +1155,9 @@ resource "aws_iam_role" "ConductorOneIntegration" {
         {
           "Action" : [
             "iam:GetGroup",
+            "iam:GetAccessKeyLastUsed",
+            "iam:GetLoginProfile",
+            "iam:GetRole",
             "iam:ListAccountAliases",
             "iam:ListGroups",
             "iam:ListRoles",
@@ -731,14 +1166,32 @@ resource "aws_iam_role" "ConductorOneIntegration" {
             "identitystore:GetGroupMembershipId",
             "identitystore:ListGroups",
             "identitystore:ListUsers",
+            "organizations:DescribeAccount",
+            "organizations:DescribeOrganization",
             "organizations:ListAccounts",
+            "organizations:ListOrganizationalUnitsForParent",
+            "organizations:ListParents",
+            "organizations:ListRoots",
+            "organizations:ListTagsForResource",
+            "iam:ListUserTags",
+            "iam:ListRoleTags",
             "sso:DescribePermissionSet",
             "sso:GetInlinePolicyForPermissionSet",
             "sso:ListAccountAssignments",
+            "sso:ListCustomerManagedPolicyReferencesInPermissionSet",
             "sso:ListInstances",
             "sso:ListManagedPoliciesInPermissionSet",
             "sso:ListPermissionSets",
-            "sso:ListPermissionSetsProvisionedToAccount"
+            "sso:ListPermissionSetsProvisionedToAccount",
+            "iam:GetUser",
+            "iam:ListAccessKeys",
+            "iam:ListSigningCertificates",
+            "iam:ListSSHPublicKeys",
+            "iam:ListServiceSpecificCredentials",
+            "iam:ListMFADevices",
+            "iam:ListUserPolicies",
+            "iam:ListAttachedUserPolicies",
+            "iam:ListGroupsForUser"
           ],
           "Effect" : "Allow",
           "Resource" : "*",
@@ -746,8 +1199,17 @@ resource "aws_iam_role" "ConductorOneIntegration" {
         },
         {
           "Action" : [
+            "cloudtrail:LookupEvents"
+          ],
+          "Effect" : "Allow",
+          "Resource" : "*",
+          "Sid" : "SSOUserLastLogin"
+        },
+        {
+          "Action" : [
             "iam:AddUserToGroup",
             "iam:RemoveUserFromGroup",
+            "iam:CreateUser",
             "sso:CreateAccountAssignment",
             "sso:DeleteAccountAssignment",
             "identitystore:CreateGroupMembership",
@@ -755,7 +1217,17 @@ resource "aws_iam_role" "ConductorOneIntegration" {
             "identitystore:CreateUser",
             "identitystore:DeleteUser",
             "sso:DescribeAccountAssignmentCreationStatus",
-            "sso:DescribeAccountAssignmentDeletionStatus"
+            "sso:DescribeAccountAssignmentDeletionStatus",
+            "iam:DeleteLoginProfile",
+            "iam:DeleteAccessKey",
+            "iam:DeleteSigningCertificate",
+            "iam:DeleteSSHPublicKey",
+            "iam:DeleteServiceSpecificCredential",
+            "iam:DeactivateMFADevice",
+            "iam:DeleteUserPolicy",
+            "iam:DetachUserPolicy",
+            "iam:DeleteUser",
+            "iam:TagUser"
           ],
           "Effect" : "Allow",
           "Resource" : "*",
@@ -770,7 +1242,6 @@ resource "aws_iam_role" "ConductorOneIntegration" {
             "iam:DeleteRole",
             "iam:DeleteRolePolicy",
             "iam:DetachRolePolicy",
-            "iam:GetRole",
             "iam:ListAttachedRolePolicies",
             "iam:ListRolePolicies",
             "iam:PutRolePolicy",
@@ -785,6 +1256,44 @@ resource "aws_iam_role" "ConductorOneIntegration" {
           "Action" : [
             "iam:ListRoles",
             "iam:ListPolicies"
+          ],
+          "Resource" : "*"
+        },
+        # Required to sync IAM managed policies and inline policies as resources,
+        # including their policy documents. Omit to sync policy resources without
+        # their document contents.
+        {
+          "Sid" : "SyncIAMPolicyDocuments",
+          "Effect" : "Allow",
+          "Action" : [
+            "iam:GetPolicy",
+            "iam:GetPolicyVersion",
+            "iam:ListUserPolicies",
+            "iam:ListRolePolicies",
+            "iam:ListGroupPolicies",
+            "iam:GetUserPolicy",
+            "iam:GetRolePolicy",
+            "iam:GetGroupPolicy",
+            "iam:ListAttachedUserPolicies",
+            "iam:ListAttachedRolePolicies",
+            "iam:ListAttachedGroupPolicies"
+          ],
+          "Resource" : "*"
+        },
+        # Optional. Only needed to grant and revoke IAM managed policies and delete inline policies from C1. Omit if you do not provision IAM policies.
+        {
+          "Sid" : "IAMPolicyProvisioning",
+          "Effect" : "Allow",
+          "Action" : [
+            "iam:AttachUserPolicy",
+            "iam:AttachRolePolicy",
+            "iam:AttachGroupPolicy",
+            "iam:DetachUserPolicy",
+            "iam:DetachRolePolicy",
+            "iam:DetachGroupPolicy",
+            "iam:DeleteUserPolicy",
+            "iam:DeleteRolePolicy",
+            "iam:DeleteGroupPolicy"
           ],
           "Resource" : "*"
         },
@@ -809,6 +1318,8 @@ resource "aws_iam_role" "ConductorOneIntegration" {
   }
 }
 ```
+
+After applying the Terraform configuration, enable **Sync secrets** and **Sync IAM User Console Access** in the connector settings if you want their optional data. **Sync secrets** includes member-account keys whenever cross-account IAM sync is active; with Identity Center enabled, also enable **Also sync cross-account IAM when Identity Center is enabled**. Enable **Sync SSO User Last Login** only when both Organizations support and Identity Center support are enabled.
 </Tab>
 </Tabs>
 

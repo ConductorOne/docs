@@ -15,9 +15,9 @@ sidebarTitle: Microsoft SharePoint
 | SharePoint groups    | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>   |           |  
 | Security principals    | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>   |           |
 
-<Info>
+<Note>
 This connector must pull account information from another connector. You'll configure this relationship when setting up the connector. 
-</Info>
+</Note>
 ## Gather SharePoint credentials 
 
 Each setup method requires you to pass in credentials generated in SharePoint. Gather these credentials before you move on. 
@@ -85,7 +85,7 @@ Save your changes.
 </Step>
 </Steps>
 
-<Info>
+<Note>
 **About groups that restrict membership visibility**
 
 Some SharePoint groups have *"Who can view the membership of the group"* set to **Group Members** instead of **Everyone**. Only members of such a group (or an administrator) can list its members.
@@ -96,7 +96,7 @@ Some SharePoint groups have *"Who can view the membership of the group"* set to 
 **What the flag does:** when enabled, it skips any SharePoint group whose membership visibility is restricted (regardless of the permission you granted), so those groups and their memberships are excluded from the sync.
 
 **Enabling it on an existing connector:** if the connector previously synced these groups (for example, while using `Sites.FullControl.All`), enabling the flag will remove those groups and their grants from C1 on the next sync, since they're now excluded.
-</Info>
+</Note>
 
 ### Create and upload a self-signed certificate
 
@@ -127,6 +127,20 @@ Upload the certificate to your application by navigating to **Certificates & sec
 </Steps>
 **Done.** Next, move on to the connector configuration instructions.  
 
+## Deduplicate site collection groups
+
+SharePoint defines groups and users **once per site collection**, not once per site. A site collection's SharePoint groups, site users, and site collection administrators are shared by every site (web) in that collection, so by default the connector syncs the same groups again under every subsite. On tenants with deep site hierarchies this produces many duplicate **SharePoint group** resources and a correspondingly longer sync.
+
+Enabling the **deduplicate-site-collection-groups** flag (or setting `BATON_DEDUPLICATE_SITE_COLLECTION_GROUPS=true`) syncs each site collection's groups, users, and administrators a single time, at the collection's root site. Subsites under the `/sites` and `/teams` managed paths, and a first-level web directly under the host root (e.g. `https://host/subweb`), are still synced as **Site** resources, but they're nested under their collection's root site and no longer carry their own group entitlements or grants. A site whose collection root can't be derived from its URL (a custom managed path like `/portals/<hub>`, or a web nested more than one level under the host root) is left un-nested and keeps its own groups, users, and administrators — the same as with the flag off — since there's no root to safely consolidate it under.
+
+The flag is **off by default**, so existing connectors keep their current behavior until you turn it on. New connectors created in C1 have the toggle **pre-checked on**, since deduplication is the recommended setting going forward — uncheck it during setup if you'd rather opt in later.
+
+<Warning>
+**Enabling it on an existing connector produces one large diff.** On the first sync after you enable the flag, C1 removes the duplicate SharePoint group resources, re-parents the remaining groups to their site collection root, re-parents subsites under their root site, and removes subsite-level administrator grants. This is expected: the access data itself is unchanged, but the resources representing it are consolidated. Subsequent syncs are stable.
+
+If you have access reviews or policies that reference specific duplicate group resources, review them before enabling the flag.
+</Warning>
+
 ## Configure the SharePoint connector
 
 <Warning>
@@ -142,29 +156,28 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **SharePoint** and click **Add**. 
 
-   **Don't see the SharePoint connector?** Reach out to [support@c1.ai](mailto:support@c1.ai) to add SharePoint to your **Connectors** page.
+   **Don't see the SharePoint connector?** Reach out to [support@conductorone.com](mailto:support@conductorone.com) to add SharePoint to your **Connectors** page.
 </Step>
 <Step>
-Choose how to set up the new SharePoint connector: 
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   * Add the connector to a managed app (select from the list of existing managed apps)
-
-   * Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed. 
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -217,33 +230,32 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources 
 
-[Contact C1's support team](mailto:support@c1.ai) to download the latest version of the connector.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-sharepoint): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Configure the SharePoint connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new SharePoint connector: 
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   * Add the connector to a managed app (select from the list of existing managed apps)
-
-   * Create a new managed app
+   If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed. 
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -281,12 +293,13 @@ stringData:
   BATON_PEM_CERTIFICATE_KEY: <Base-64 encoded private key>
   BATON_SHAREPOINT_DOMAIN: <SharePoint subdomain (for example, "subdomain" in "subdomain.sharepoint.com")>
   BATON_SKIP_MEMBERSHIP_RESTRICTED_GROUPS: <Optional. Set to "true" when using Sites.Read.All to skip groups that restrict membership visibility. Leave unset/false when using Sites.FullControl.All.>
+  BATON_DEDUPLICATE_SITE_COLLECTION_GROUPS: <Optional. Set to "true" to sync each site collection's groups, users, and administrators once at the collection root instead of repeating them under every subsite. Defaults to false.>
   BATON_EXTERNAL_SYNC_MODE: true
   BATON_EXTERNAL_RESOURCE_C1Z: <The path to the c1z file to sync external Baton resources with>
   BATON_EXTERNAL_RESOURCE_ENTITLEMENT_ID_FILTER: <Optional. The entitlement that external users, groups must have access to sync external Baton resources>
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -328,7 +341,7 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files. 
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the SharePoint connector to. SharePoint data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the SharePoint connector to. SharePoint data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 **Done.** Your SharePoint connector is now pulling access data into C1.

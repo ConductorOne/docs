@@ -26,14 +26,24 @@ The Active Directory connector supports [automatic account provisioning and depr
 - Multi-domain and cross-forest sync in a single run via `additional-domains` config — see [Multi-domain and cross-forest sync](#multi-domain-and-cross-forest-sync).
 - gMSA sync is opt-in via `enable-gmsa-sync`; provisioning modifies the `msDS-GroupMSAMembership` security descriptor ACL.
 - Two connection modes: **WinLDAP** (default; uses `wldap32.dll` for Kerberos/GSSAPI) and **LDAP** (go-ldap library, e.g. for Simple Bind).
-- Account provisioning (create/delete) requires LDAPS (`ldaps: true`).
+- Setting a password when C1 creates an account needs an encrypted connection: the default `winldap` mode provides one; in `ldap` mode, enable LDAPS (`ldaps: true`). Account deletion does not require LDAPS.
+- Accounts are deleted through deprovisioning, not through a connector action: with the app's Deprovisioning set to **Connector**, revoking a user's access to the app deletes their AD account. See [Account deletion](#account-deletion).
 - Provisioning is idempotent: re-granting a group membership a user already holds, revoking one they don't have, or creating an account or group that already exists is treated as success rather than an error — so overlapping grants during a role change don't fail. An account that already exists is returned unchanged (its password is not reset).
 
 User profiles include UAC-derived state booleans, FILETIME timestamps, and configurable extension attributes — see [User profile attributes](#user-profile-attributes) under Reference.
 
+[This connector syncs non-human identities](/product/admin/nhi) and displays them on the **Identities overview** dashboard.
+
 ### Connector actions
 
-Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.
+Connector actions are custom capabilities that extend C1 automations with app-specific operations. The Active Directory connector's actions are reached from **two different automation steps**, and which step offers an action is determined by the action itself — you cannot choose:
+
+| Automation step | Actions offered | How the target is selected |
+|-----------------|-----------------|----------------------------|
+| [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) | `update_user_attrs`, `lookup_user`, `set_manager`, `update_profile`, `move_ou`, `create`, and custom PowerShell actions | Varies by action. `set_manager`, `update_profile`, and `move_ou` use a resource selector on the **User** resource type. `update_user_attrs` takes the resource type and ID as plain text fields, `lookup_user` searches by UPN, SAM Account Name, or Employee ID, and `create` has no target. |
+| Account lifecycle action | `enable_user`, `disable_user`, `lock_account`, `unlock_account` | The step's own **Target account** selector — either the account in context or a specific account. |
+
+`update_profile` is also the action behind the app's **User attribute push** rules, not only an automation step. See [Push attributes](#push-attributes).
 
 **Global actions** (connector-level):
 
@@ -66,7 +76,60 @@ You can define additional actions backed by PowerShell scripts in the config fil
 
 ### Resources
 
-- [C1 download center](https://dist.conductorone.com/ConductorOne/baton-active-directory): For stable release binaries.
+- [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-active-directory): For stable release binaries.
+
+### Account deletion
+
+The connector deletes AD user accounts when C1 deprovisions them. To turn this on, open the app in C1 and, in **Accounts management**, set **Deprovisioning** to **Connector** (see [Set how app accounts are deprovisioned](/product/admin/access-requests#set-how-app-accounts-are-deprovisioned)). From then on, revoking a user's access to the app deletes their AD account.
+
+<Warning>
+With Deprovisioning set to **Connector**, **any** revocation of the app's access entitlement deletes the account immediately — a manual revoke, an access review decision, or an automation step that revokes all of a user's access. If you want accounts disabled first and deleted later, exclude this app's access entitlement from those other revocations and use the steps below.
+</Warning>
+
+The service account needs the delete rights described in [Account provisioning permissions](#account-provisioning-permissions).
+
+#### What the connector refuses to delete
+
+In each case below, nothing is deleted:
+
+| Situation | Result |
+| :--- | :--- |
+| The object is not a user account (a group, an OU, or a contact synced as a user via a broadened `user-search-filter`) | Refused: `"<DN>" is not a user account (objectClass …)` |
+| The account is outside the configured OU scope (`base-dn`, `only-ous`, `skip-ous`) | Refused: the account is not found, and it stays in AD |
+| The account no longer exists in AD | Refused: the account is not found |
+| The account is protected from accidental deletion | Refused by AD (insufficient access rights) |
+| The account has child objects, such as Exchange ActiveSync device containers | Refused by AD (`notAllowedOnNonLeaf`). Remove the child objects first |
+| The connector runs with `read-only: true` | Refused. C1 shows `provisioning is not enabled` |
+
+Computer and managed service accounts that you sync as users (by broadening `user-search-filter`) **are** deleted.
+
+#### How a refused delete appears in C1
+
+The deprovisioning task's **Execution plan** shows **Connector action: delete account** as **Errored**, and C1 falls back to manual deprovisioning: a task is assigned to the app owner. The connector's reason (for example, the objectClass refusal or the AD error) is on the task's **Audit log** tab.
+
+#### Disable now, delete later
+
+A common offboarding pattern disables the account right away and deletes it after a retention period:
+
+<Steps>
+  <Step>
+    Set the app's **Deprovisioning** to **Connector**, as above.
+  </Step>
+  <Step>
+    Create an automation triggered by your offboarding event (for example, a user's status changing to disabled).
+  </Step>
+  <Step>
+    Add an **Account lifecycle action** step with **Disable account** for this app.
+  </Step>
+  <Step>
+    Add a **Wait for duration** step with your retention period (for example, 30 days).
+  </Step>
+  <Step>
+    Add a **Revoke entitlements** step. Choose **Specific**, open **Show filters**, set **Apps** to this Active Directory app, and select its **app access** entitlement. Searching the picker by app name does not find it; use the **Apps** filter.
+  </Step>
+</Steps>
+
+To quarantine the account first, add a `move_ou` step before the wait. The target OU must be **inside** the connector's OU scope: `move_ou` refuses an OU outside it, and an account moved outside the scope by other means can no longer be deleted by the connector.
 
 ## Gather Active Directory credentials
 
@@ -75,7 +138,7 @@ To configure the Active Directory connector, you need an Active Directory servic
 
 - **Sync only**: Read access to AD objects
 - **Entitlement provisioning**: Delegated rights to modify group membership
-- **Account provisioning**: Delegated rights to create, delete, and manage user accounts, plus LDAPS enabled
+- **Account provisioning and deletion**: Delegated rights to create, delete, and manage user accounts. Setting passwords at account creation also needs an encrypted connection (the default `winldap` mode, or LDAPS in `ldap` mode).
 - **gMSA provisioning**: Permission to modify `msDS-GroupMSAMembership` on gMSA objects
 
 The service account also needs **Log on as a service** permission and **Modify** access to `C:\ProgramData\ConductorOne`.
@@ -155,9 +218,9 @@ To manage those protected groups, you must grant explicit **Write Members** perm
 
 ### Account provisioning permissions
 
-<Warning>
-User account provisioning requires `ldaps: true` in your config.
-</Warning>
+<Note>
+Setting a password when C1 creates an account needs an encrypted connection: the default `winldap` mode provides one; in `ldap` mode, set `ldaps: true`.
+</Note>
 
 <Steps>
   <Step>
@@ -229,7 +292,7 @@ The service account must have **Modify** access to `%PROGRAMDATA%\ConductorOne` 
 
 <Steps>
   <Step>
-    In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
   </Step>
 
   <Step>
@@ -237,21 +300,23 @@ The service account must have **Modify** access to `%PROGRAMDATA%\ConductorOne` 
   </Step>
 
   <Step>
-    Choose how to set up the new Active Directory connector:
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-    - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-    - Add the connector to a managed app (select from the list of existing managed apps)
-    - Create a new managed app
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
   </Step>
 
   <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-    If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
   </Step>
 
   <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+  </Step>
+
+  <Step>
+    Click **Add**. The connector is created and its configuration page opens.
   </Step>
 
   <Step>
@@ -263,10 +328,6 @@ The service account must have **Modify** access to `%PROGRAMDATA%\ConductorOne` 
 
     Carefully copy and save these credentials. You will need them when configuring the connector.
   </Step>
-
-  <Step>
-    Next to the **Not Connected** label, click on the word **Baton** to navigate to the application page. Click the pencil icon at the top of the page and rename the application to **Active Directory**. This updates the application name, connector name, and icon.
-  </Step>
 </Steps>
 
 ### Step 2: Install and configure `baton-active-directory`
@@ -275,7 +336,7 @@ The service account must have **Modify** access to `%PROGRAMDATA%\ConductorOne` 
 
 <Steps>
   <Step>
-    Download the latest Windows MSI from the [C1 download center](https://dist.conductorone.com/ConductorOne/baton-active-directory).
+    Download the latest Windows MSI from the [official connector registry](https://dist.conductorone.com/ConductorOne/baton-active-directory).
 
     <Note>
     **Security prompts during download and install.** The Windows MSI and `.exe` are not yet code-signed, so Microsoft Defender SmartScreen and some antivirus products may warn that the publisher is unknown or quarantine the download. This is expected for unsigned binaries — it is not an indication of tampering. To proceed safely:
@@ -390,7 +451,7 @@ Secrets encrypted with DPAPI use **machine scope**, so a gMSA on the same host c
   </Step>
 
   <Step>
-    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Active Directory connector to. Active Directory data should be found on the **Entitlements** and **Accounts** tabs.
+    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Active Directory connector to. Active Directory data should be found on the **Entitlements** and **Accounts** tabs.
   </Step>
 </Steps>
 
@@ -455,9 +516,10 @@ If you make changes to the config file, a service restart is required for the ch
 |---|---|---|---|
 | `domain` | string | *(required)* | Fully-qualified Windows domain. Example: `baton.example.com` |
 | `base-dn` | string | *(required)* | Base DN for LDAP searches. Example: `DC=baton,DC=example,DC=com` |
-| `sitename` | string | *(any reachable DC)* | AD site name. When set, scopes DC discovery to an available DC in that site. A **write-capable** connection resolves a **writable** DC so provisioning works (skipping RODCs; if the site has only Read-Only DCs, AD site coverage returns the nearest writable DC in another site). A **read-only** connection resolves the in-site DC (an RODC is fine), keeping reads local. See [Domain controller selection and RODCs](#domain-controller-selection-and-rodcs) for the full behavior matrix. Example: `US-DC-01` |
+| `sitename` | string | *(any reachable DC)* | AD site name. When set, DC discovery prefers that site. A **write-capable** connection resolves a **writable** DC, skipping RODCs; if the site holds only Read-Only DCs the connector widens the search to the domain and binds the nearest writable DC elsewhere, so provisioning keeps working and only reads leave the site. A **read-only** connection resolves the in-site DC (an RODC is fine), keeping reads local. See [Domain controller selection and RODCs](#domain-controller-selection-and-rodcs) for the full behavior matrix. Example: `US-DC-01` |
+| `read-only` | bool | `false` | Run the connector in sync-only mode. Sync works as normal; provisioning is disabled, the write actions are not offered in ConductorOne, **every configured `powershell-actions` entry is withheld** (whatever the script does), and any additional domain is forced read-only too. DC discovery no longer requires a writable DC, so the connector may bind an RODC. Set this when the connector runs in a site served only by Read-Only DCs. Note that ConductorOne may still *offer* provisioning for this connector — the capability metadata is derived from the connector's interfaces rather than this setting — but every such request is refused and nothing is written. |
 | `mode` | string | `winldap` | Connection mode: `winldap` (default; `wldap32.dll` system calls with GSSAPI) or `ldap` (go-ldap library, e.g. for Simple Bind) |
-| `ldaps` | bool | `false` | Enable LDAPS (TLS). Required for account provisioning. |
+| `ldaps` | bool | `false` | Enable LDAPS (TLS). In `ldap` mode, required for setting passwords at account creation. |
 | `ldaps-port` | int | `636` | LDAPS port. Use `3269` for Global Catalog over LDAPS. |
 | `ldaps-skip-verify` | bool | `true` | Skip LDAPS certificate validation (go-ldap mode only; ignored in WinLDAP). |
 | `sync-scope` | string | `Standalone` | `Standalone` or `GlobalCatalog`. `GlobalCatalog` is sync-only — provisioning is not supported and some profile fields are unavailable. |
@@ -491,6 +553,7 @@ bind-password: "secret"
 | `custom-user-attributes` | list of strings | — | Extra LDAP attributes to include in the user profile (for example, `githubUserName`) |
 | `sync-extension-attributes` | bool | `false` | Sync `extensionAttribute1`–`extensionAttribute15` on every user profile. Equivalent to listing all 15 names in `custom-user-attributes`. |
 | `use-display-name` | bool | `false` | Use the LDAP `displayName` attribute as the C1 resource label instead of `cn`. Falls back to `cn` when `displayName` is empty. Applies to user and gMSA resources. |
+| `locked-account-is-disabled` | bool | `true` | Map a locked-out account to `STATUS_DISABLED` in C1. Set to `false` to keep locked accounts `STATUS_ENABLED` and report lockout solely via the `account_locked` profile field. See [Incomplete-read attributes](#incomplete-read-attributes). |
 
 **gMSA:**
 
@@ -505,7 +568,7 @@ bind-password: "secret"
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `provisioning` | bool | `false` | Enable Grant/Revoke and account provisioning. Required for any write operation. |
-| `powershell-actions` | map | — | Custom PowerShell-backed actions. See [Custom PowerShell actions](#custom-powershell-actions). |
+| `powershell-actions` | map | — | Custom PowerShell-backed actions. See [Custom PowerShell actions](#custom-powershell-actions). Not registered when `read-only: true` — the connector cannot tell a reporting script from a provisioning one, so a deployment that needs these must not be read-only. |
 
 **C1 credentials:**
 
@@ -519,6 +582,12 @@ bind-password: "secret"
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `additional-domains` | list of maps | — | Additional trusted domains to sync. **YAML-only** — not exposed as a CLI flag or environment variable. See [Multi-domain and cross-forest sync](#multi-domain-and-cross-forest-sync). |
+
+**Password generation:**
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `password-config` | map | — | Shape of randomly generated passwords (length and per-charset minimum counts). **YAML-only** — not exposed as a CLI flag or environment variable. See [Password generation](#password-generation). |
 
 Run `baton-active-directory --help` to see every flag with its current default.
 
@@ -657,6 +726,40 @@ Common failures:
 
 Each additional domain adds to the sync cycle. The connector completes one domain fully before moving on; LDAP pagination (1000 entries per page) is used throughout; total sync time scales linearly with the number of domains and objects.
 
+Separately, a principal's own grant listing is paginated once it holds a large number of memberships (1,000 grants per page) — this is unrelated to the LDAP-level paging above, and only affects principals with very large numbers of group memberships (previously a principal in more than roughly 2,400 groups could fail to sync at all). It costs extra LDAP round trips per page and is otherwise invisible; no configuration is needed.
+
+### Password generation
+
+When the connector generates a random password — during account creation and password rotation — the optional `password-config` setting controls its shape so generated passwords satisfy your domain's password policy:
+
+```yaml
+password-config:
+  length: 20                 # required when constraints are set; 8-64
+  constraints:               # optional; minimum counts per character set
+    - char-set: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      min-count: 2
+    - char-set: "abcdefghijklmnopqrstuvwxyz"
+      min-count: 2
+    - char-set: "0123456789"
+      min-count: 2
+    - char-set: "!@#$%^&*"
+      min-count: 1
+```
+
+Like `additional-domains`, this setting is YAML-only — it cannot be set via CLI flags, environment variables, or the C1 connector settings UI. It can also be edited in the [GUI Configuration Editor](#gui-configuration-editor) (Advanced tab).
+
+Behavior:
+
+- When present and C1 requests a random password, `password-config` replaces the requested password parameters. When absent, behavior is unchanged. "No password" and admin-supplied (encrypted) password flows are never altered.
+- Constraints are *minimums* — the remainder of the password is drawn from the full character set (upper/lower/digits/symbols). Making the min-counts sum to `length` leaves no remainder, so your char-sets become the entire alphabet; see the character-class rule below before doing that.
+- **Character-class guarantee.** Active Directory's default policy requires three of upper, lower, digit and non-alphanumeric. Without constraints the generator already guarantees one of each; with constraints it emits your minimums and fills the rest at random, which guarantees nothing. So when your char-sets cover fewer than three classes, the connector adds a `min-count: 1` constraint for missing classes until three are covered — your own minimums are never changed, and a class you already cover is never added. A symbol is never added: three classes are always reached from upper, lower and digit first, so a deliberately symbol-free policy stays symbol-free. A generated password therefore always satisfies the policy, rather than satisfying it most of the time and leaving an orphaned account object behind when it does not.
+- **A char-set only guarantees a class if it contains nothing else.** The connector draws each `min-count` character at random from your set, so `char-set: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"` with `min-count: 10` does *not* guarantee a digit — it produces one only by chance, and emits none about 69% of the time. Only a set confined to a single class makes its `min-count` a guarantee. Write one constraint per class rather than one wide set.
+- **The config that is refused** is one whose min-counts leave no room to guarantee a missing class. The rule is `sum-of-min-counts + (3 - classes-you-already-guarantee) <= length`: each missing class needs one character to guarantee it. `length: 12` with a single 11-character min-count is refused for that reason even though 11 is less than 12. The error says how many characters to free up. Lower a min-count, or add a char-set for a class you do not already cover.
+- `length` is required whenever `constraints` are set, so the length the platform requested is never silently replaced.
+- Character sets must be printable ASCII (no spaces). The config is validated at startup and the connector fails fast with a clear error if invalid.
+- The connector cannot validate against your domain's password policy — ensure the configured shape satisfies it (complexity, minimum length), or AD rejects the password-set operation.
+- The setting is global: it applies to password generation for all configured domains.
+
 ### gMSA sync
 
 To sync Group Managed Service Accounts, enable the flag in your config:
@@ -684,6 +787,8 @@ only-ous:
   - "OU=Engineering,DC=example,DC=com"
   - "OU=Sales,DC=example,DC=com"
 ```
+
+The OU scope also bounds provisioning: an account outside it is not synced and cannot be deleted by the connector, and `move_ou` refuses a target OU outside it.
 
 ### Custom user attributes
 
@@ -758,6 +863,23 @@ Six booleans are surfaced on every user profile:
 | `password_expired` | computed `msDS-User-Account-Control-Computed` | Live state — accounts for max-password-age policy |
 
 The four static flags come from the stored UAC bits set by an admin. The two live-state flags come from AD's server-computed UAC attribute, which is re-evaluated each time the connector reads the user.
+
+#### Incomplete-read attributes
+
+Two further fields appear on a user, group, or gMSA profile **only when a read came back incomplete**. On a healthy sync they are absent, so their presence is itself the signal.
+
+| Field | Meaning |
+|---|---|
+| `incomplete_attribute_read` | `true` when at least one attribute on this object could not be read in full |
+| `unreadable_attributes` | The affected attribute names, `;`-joined (for example `whenCreated;uSNChanged`) |
+
+Three kinds of name can appear there:
+
+- **Read-completeness sentinels** — `whenCreated`, `whenChanged`, `uSNCreated`, `uSNChanged`. AD writes these on every object of every class, so their absence can only mean the bind account cannot read them. They are the usual sign of a permission problem.
+- **A range-restricted attribute whose walk stopped early** — one of `memberOf`, `managedObjects`, `servicePrincipalName`, or `proxyAddresses`. These are the attributes the connector walks when AD returns them in chunks; seeing one here means the value set was too large to return in a single read and could not be walked to completion. It is not a permission problem.
+- **`userAccountControl`** — reported separately, since account status is derived from it.
+
+The object is still emitted rather than dropped, so the account remains visible instead of silently disappearing — but values derived from those attributes should be treated as partial. This matters most for `memberOf`: group memberships, and any access derived from them, may be understated, so an access review reading such a record could conclude a user has less access than they actually do.
 
 By default, locked-out accounts also map to `STATUS_DISABLED` in C1 (backwards-compatible). To keep locked accounts as `STATUS_ENABLED` and report lockout state solely via the `account_locked` field above, set:
 
@@ -863,27 +985,35 @@ The connector performs both directory **reads** (sync) and **writes** (provision
 
 **How the connector chooses a DC.** For a **write-capable** connection it asks Windows (`DsGetDcNameW`) for a **writable** DC (`DS_WRITABLE_REQUIRED`); for a **read-only** connection it does not, so the in-site DC (including an RODC) may be used. Write intent is per connection:
 
-- The **primary domain** is always write-capable (it is the provisioning target). A read-only *primary* mode is not currently configurable.
+- The **primary domain** is write-capable by default (it is the provisioning target). Setting `read-only: true` makes the whole connector sync-only — the supported way to run in a site served only by RODCs. Provisioning is disabled, the write actions are withheld, every additional domain is forced read-only regardless of its own setting, and DC selection no longer requires a writable DC. `test-ldaps` applies the same intent, so the diagnostic does not demand a writable DC the connector itself no longer needs.
 - An **additional domain** is write-capable only when `read-only: false` (see [Additional domain fields](#additional-domain-fields)); otherwise it is read-only. Note that setting `bind-type` on an additional domain (even without bind credentials) flips its `read-only` default to `false`, making it write-capable — set `read-only: true` explicitly if you use it only for authenticated reads, so its DC selection stays in-site.
 - The **Global Catalog** scope (`sync-scope: GlobalCatalog`) is always read-only — it binds the read-only GC port (`3268`, or `3269` over LDAPS), and provisioning is not performed over a Global Catalog connection.
 
-**Behavior by connection type and site topology.** The configured `sitename` is a *preference* (locate the closest DC); the writable requirement, when it applies, is a *hard filter*. AD **site coverage** means a writable DC in another site automatically "covers" a site that has none, so a writable DC is still located when the local site has only RODCs.
+**Behavior by connection type and site topology.** A site-scoped lookup and the writable requirement are both hard filters in Windows: asked for a writable DC *in a named site*, the locator will not substitute one from a neighboring site, and AD site coverage does not close the gap — a domain controller only registers site records for sites containing no domain controller of the domain, and a site holding an RODC already counts as having one.
+
+The connector therefore performs the widening itself. When the site-scoped lookup fails it retries **domain-wide** with `DS_TRY_NEXTCLOSEST_SITE`, which asks Windows for the topologically nearest DC (by site-link cost) rather than an arbitrary one. That flag is only legal with no site named — combined with a site it returns `ERROR_INVALID_FLAGS` — which is exactly the widened call. Note that "nearest" is measured from the connector host's own site, which is the site it names in the normal deployment.
+
+**DC discovery is native-only.** The DNS-SRV path has been removed entirely: it was site-scoped and could not tell an RODC from a writable DC, so as a fallback for a write-capable connection it reliably selected the one DC that cannot serve writes — turning a clear startup failure into a sync that works and provisioning that fails later, once per action. When no suitable DC can be found the connector fails to start and names the recovery.
 
 | Connection | Writable DC in the configured site? | DC the connector binds | Reads | Writes |
 |---|---|---|---|---|
 | **Write-capable** (primary, or additional `read-only: false`) | Yes | the in-site writable DC | local to the site | ✅ succeed |
-| **Write-capable** | No — site has only RODCs | nearest **writable** DC covering the site (another site) | traverse a site link (not local) | ✅ succeed |
-| **Write-capable** | No writable DC reachable **anywhere** | native discovery fails → DNS-SRV fallback may bind an RODC (logged with a prominent warning) | succeed | ❌ fail with `LDAP_REFERRAL` until a writable DC is reachable |
-| **Read-only** (additional `read-only: true`) | Yes | the in-site DC (writable or RODC — nearest) | local to the site | n/a (writes blocked by config) |
+| **Write-capable** | No — site has only RODCs | the nearest **writable** DC in another site (domain-wide retry, logged) | traverse a site link (not local) | ✅ succeed |
+| **Write-capable** *(primary)* | No writable DC reachable **anywhere** | none — **the connector fails to start**, naming the recovery | n/a | n/a — set `read-only: true` to sync from an RODC |
+| **Additional domain** (any) | — | resolved without a site — `sitename` does not apply to additional domains, so the widening above never engages for them. A domain whose DC cannot be resolved is skipped with a warning and the connector still starts, after ~63s of backoff plus each attempt's own locator timeout — **per domain, serially**, so N unreachable additional domains delay the primary sync by at least N x 63s | local to the DC found | per its own `read-only` |
+| **Read-only** (`read-only: true`, primary or additional) | Yes | the in-site DC (writable or RODC — nearest) | local to the site | n/a (writes blocked by config) |
 | **Read-only** | No — site has only RODCs | the in-site **RODC** | local to the site | n/a |
+| **Read-only** | No DC of any kind in the site | the nearest DC in another site (domain-wide retry) | traverse a site link | n/a |
 
-The selection is logged with `writable=true`/`writable=false`. The practical upshot: a **write-capable** connection whose site has only RODCs trades read locality for working provisioning (reads move to the covering writable DC); a **read-only** connection always keeps reads on the in-site DC.
+The selection is logged with `writable=true`/`writable=false`, and a widened lookup logs both the configured site and the site the DC was actually found in. The practical upshot: pointing `sitename` at a site with no writable DC costs read locality, not provisioning — the connector leaves the site to find a writable DC and says so in the log. A **read-only** connection keeps reads on the in-site DC, including an RODC, and only leaves the site if the site has no DC at all.
 
-**Symptom this prevents.** Before this behavior, a site containing an RODC could cause the connector to bind that RODC: sync succeeded (reads work against an RODC) but every write action later failed with `LDAP error: LDAP_REFERRAL` in the C1 action-failure panel, and `ldap_modify: ret code_name=LDAP_REFERRAL r1=10` in the connector log.
+**Symptom this prevents.** Binding an RODC on a write-capable connection lets sync succeed (reads work against an RODC) while every write action fails afterwards with `LDAP error: LDAP_REFERRAL` in the C1 action-failure panel and `ldap_modify: ret code_name=LDAP_REFERRAL r1=10` in the connector log — a failure that surfaces once per provisioning action rather than once at startup. Both routes to it are now closed: a site holding a writable DC *and* an RODC selects the writable one, and a site holding only RODCs widens to another site rather than falling back to a DNS lookup that cannot tell them apart.
 
-**If no writable DC is reachable at all** (a genuine outage, or a network segment that can only reach RODCs), native discovery fails and the connector falls back to DNS SRV, which cannot distinguish an RODC from a writable DC. The connector logs a prominent warning in this case (`native writable-DC discovery failed; falling back to DNS SRV which cannot guarantee a writable DC …`). If an RODC is then bound, sync works but provisioning will fail with `LDAP_REFERRAL` until a writable DC is reachable in or covering the configured site.
+**If no writable DC is reachable at all** (a genuine outage, or a network segment that can only reach RODCs), a write-capable connection fails to start rather than binding something that cannot serve writes. The error names both lookups — the configured site and the domain-wide retry — and the recovery: make a writable DC reachable, or set `read-only: true` to run sync-only, which accepts an RODC and keeps reads in the site. A connection that is already read-only is unaffected.
 
-**Requirement.** A writable DC must be reachable in, or covering, the configured `sitename` for provisioning to work. This is the normal AD topology (every domain has at least one writable DC, and writable DCs cover sites that have none of the needed type).
+During a **failover** the connector re-resolves with `DS_FORCE_REDISCOVERY`, bypassing the Windows locator cache. Without it the cache would keep returning the DC that just stopped answering for up to `ForceRediscoveryInterval` (12 hours by default), so a DC outage could look like a connector that never recovers.
+
+**Requirement.** For provisioning to work, a writable DC must be reachable **somewhere in the domain**. It does not have to be in the site named by `sitename`: the connector widens the search when the site cannot supply one, trading read locality for working writes. If no writable DC is reachable anywhere, run the connector with `read-only: true`.
 
 ### LDAPS troubleshooting
 
@@ -924,10 +1054,47 @@ For multi-domain setups, `test-ldaps` checks every entry in `additional-domains`
 
 ### DPAPI secrets encryption
 
-On Windows, the connector can encrypt sensitive config values (`client-id`, `client-secret`, and `bind-password`) using Windows DPAPI machine-scoped encryption. Encrypted values are prefixed `dpapi:` in the YAML config and are decrypted transparently at startup. The GUI Configuration Editor encrypts secrets by default when you save; you can also encrypt an existing config manually:
+On Windows, the connector can encrypt sensitive config values (`client-id`, `client-secret`, `bind-password`, and the `bind-password` of every `additional-domains` entry) using Windows DPAPI machine-scoped encryption. Encrypted values are prefixed `dpapi:` in the YAML config and are decrypted transparently at startup.
+
+Secrets are encrypted for you on the paths that write the config: `setup` encrypts any plaintext secrets before it locks the file down (pass `--no-encrypt` to skip, for troubleshooting), and the GUI Configuration Editor encrypts on save. You only need to run this manually if you edited `config.yaml` by hand or generated it with your own tooling:
 
 ```console
 baton-active-directory.exe encrypt-config
+```
+
+It is idempotent — already-encrypted values are skipped — so it is safe to re-run.
+
+<Note>
+DPAPI here is **machine-scoped** (`CRYPTPROTECT_LOCAL_MACHINE`). Any process on the same host can decrypt these values, which is what lets the service — including one running as a gMSA — read them without a per-user key. It protects the secrets if the file leaves the machine (backups, file shares, support bundles), **not** from other accounts on the machine. The file's permissions are what restrict local access: `setup` applies those automatically, and `encrypt-config` warns if the file is readable by ordinary users.
+
+If a host's `config.yaml` has been readable by `BUILTIN\Users` — check with `icacls "C:\ProgramData\ConductorOne\baton-active-directory\config.yaml"` — then every local account on that server could read *and* decrypt its secrets. Encrypting or locking the file now does not undo that: **rotate the C1 client credentials and the AD bind password**, then store the new values with `setup` or `encrypt-config`.
+
+Machine scope also means **an encrypted config is not portable**. Do not copy a config that has been through `setup` or `encrypt-config` to another server, or capture it into a golden image or a config repository that redeploys it — the connector cannot decrypt it there and will fail at startup. Distribute the plaintext config and let each host encrypt its own copy.
+</Note>
+
+#### Restricting the config directory
+
+`setup` locks down `config.yaml` itself. The directory containing it keeps the permissions it inherits from `%PROGRAMDATA%`, which include `BUILTIN\Users:(RX)` — so `baton.log` is readable by any account on the server. To restrict the whole directory:
+
+```console
+baton-active-directory.exe setup --lock-config-dir
+```
+
+This is **opt-in**. It limits the directory to `NT AUTHORITY\SYSTEM`, `BUILTIN\Administrators` and the service account, so anything else that reads it as a non-administrator — a log shipper, monitoring agent, or backup job — loses access. A service account changed later through `services.msc` rather than by re-running `setup` will not be in the resulting ACL either, and will fail at startup when it cannot open `baton.log` (SCM reports this as error 1053); re-run `setup` after changing the account. When setup runs on a console and the directory is open, it reports this and offers to restrict it, defaulting to No. The prompt is skipped when stdin is not a terminal, so scripted installs are unaffected.
+
+To apply it later without reinstalling the service (add the `/grant:r` line for your service account only if the service does not run as LocalSystem):
+
+```console
+icacls "C:\ProgramData\ConductorOne\baton-active-directory" /inheritance:r ^
+  /grant:r "NT AUTHORITY\SYSTEM:(OI)(CI)(F)" ^
+  /grant:r "BUILTIN\Administrators:(OI)(CI)(F)" ^
+  /grant:r "DOMAIN\svc-baton-ad$:(OI)(CI)(M)"
+```
+
+To undo it and restore inheritance:
+
+```console
+icacls "C:\ProgramData\ConductorOne\baton-active-directory" /inheritance:e
 ```
 
 ### GUI Configuration Editor
@@ -938,7 +1105,7 @@ The connector includes a native Windows GUI for managing configuration without e
 baton-active-directory.exe config-editor
 ```
 
-The editor exposes every YAML config field across a tabbed layout (Connection, Authentication, Sync Scope, Multi-Domain, gMSA, Advanced). Notable toggles on the Advanced tab include `Lockout Status Behavior` (`locked-account-is-disabled`), `Sync Extension Attributes` (`sync-extension-attributes`), and `Use displayName as Resource Label` (`use-display-name`). Secret fields (bind passwords, client secret) are write-only — entering a new value encrypts it via DPAPI on save; leaving a field blank preserves the existing encrypted value.
+The editor exposes every YAML config field across a tabbed layout (Connection, Authentication, Search, gMSA, Multi-Domain, Advanced). Notable toggles on the Advanced tab include `Lockout Status Behavior` (`locked-account-is-disabled`), `Sync Extension Attributes` (`sync-extension-attributes`), and `Use displayName as Resource Label` (`use-display-name`). Secret fields (bind passwords, client secret) are write-only — entering a new value encrypts it via DPAPI on save, and leaving a field blank keeps the stored value. A stored value that is still plaintext (from a hand-edited config) is encrypted on the next save; the cue next to each field shows which state it is in.
 
 ## What's next?
 

@@ -1,8 +1,8 @@
 ---
 title: Set up a Zoom connector
 og:title: Set up a Zoom connector - C1 docs
-og:description: Integrate your Zoom instance with C1 to run user access reviews, enable just-in-time access requests, and easily provision and deprovision access.
-description: C1 provides identity governance for Zoom. Integrate your Zoom instance with C1 to run user access reviews (UARs) and enable just-in-time access requests.
+og:description: C1 provides identity governance and just-in-time provisioning for Zoom. Integrate your Zoom instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access.
+description: C1 provides identity governance and just-in-time provisioning for Zoom. Integrate your Zoom instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access.
 sidebarTitle: Zoom
 ---
 
@@ -11,6 +11,9 @@ sidebarTitle: Zoom
 This connector works with Zoom on the Pro, Business, Business Plus, or Enterprise plan. The Zoom Basic plan is not supported.
 
 ## Capabilities
+
+{/* AUTO-GENERATED:START - capabilities
+     Generated from baton_capabilities.json. Do not edit manually. */}
 
 | Resource       | Sync                                                          | Provision                                                     |
 | -------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
@@ -21,11 +24,29 @@ This connector works with Zoom on the Pro, Business, Business Plus, or Enterpris
 | Contact groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                                                               |
 | Invites        | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |                                                               |
 
+{/* AUTO-GENERATED:END - capabilities */}
+
+When a resource type is excluded from the connector's sync, C1 does not emit grants that target it.
+
 Invites represent pending Zoom user invitations and are transient — they disappear once the invitee accepts. C1 syncs invites for visibility but skips sync anomaly detection on them, since their counts naturally fluctuate.
 
 The Zoom connector supports [automatic account provisioning](/product/admin/account-provisioning).
 
-The Zoom connector supports account deprovisioning (user deletion).
+The Zoom connector supports account deprovisioning. C1's Delete user task calls Zoom with `action=delete`, which permanently removes the user and their meetings, webinars, cloud recordings, and PMI. That is stricter than Zoom's API default of `disassociate`, which only unlinks the user from the account. To disassociate instead of delete, or to transfer ownership first, use the `transfer_and_delete_user` connector action.
+
+A Zoom user holds one account role and one license tier, and both are exclusive. Granting a role replaces the role the user already holds, and granting a license tier replaces the tier they are on. C1 marks the superseded grant revoked. Revoking a license tier returns the user to Basic, which is Zoom's floor tier and consumes no seat, because Zoom has no unlicensed state. Group administrator is separate from the account role, and one user can administer several groups.
+
+A contact group member is either a user or another user group. When a user group is a member, the users in that group also hold the contact group entitlement.
+
+### Connector actions
+
+Connector actions are custom capabilities that extend C1 automations with app-specific operations. You can use connector actions in the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.
+
+| Action name | Additional fields | Description |
+|-------------|-------------------|-------------|
+| `transfer_and_delete_user` | `user_id` (resource, required), `action` (string, required: `disassociate` or `delete`), `transfer_email` (string; requires at least one transfer option, and is required when one is set), `transfer_meeting` (bool), `transfer_webinar` (bool), `transfer_recording` (bool) | Reassigns a user's meetings, webinars, and cloud recordings to another Zoom user, then removes the user from the account |
+
+To run this action, give the Zoom app the `user:delete:user:admin` scope. When you set `transfer_email`, C1 confirms that the recipient exists before removing the user, which requires `user:read:user:admin` — a scope the connector already needs to sync accounts. The transfer options do not require any additional scopes.
 
 ## Gather Zoom credentials
 
@@ -70,15 +91,13 @@ On the **Scopes** page, click **+ Add Scopes**. Give the app the following set o
 - contact_group:read:list_groups:admin
 - contact_group:read:list_members:admin
 - group:read:list_groups:admin
-- group:read:list_members:admin
 - group:read:administrator:admin
 - role:read:list_roles:admin
-- role:read:list_members:admin
 - user:read:user:admin
 - user:read:list_users:admin
 - `billing:read:plan_usage:admin` (optional — required only if you want C1 to surface purchased vs. consumed Licensed seat counts)
 
-If you want to use C1 to provision and deprovision Zoom permissions, add these scopes as well:
+If you want to use C1 to provision and deprovision Zoom permissions, or to run the `transfer_and_delete_user` connector action, add these scopes as well:
 
 - role:write:member:admin
 - role:delete:member:admin
@@ -86,7 +105,7 @@ If you want to use C1 to provision and deprovision Zoom permissions, add these s
 - group:delete:member:admin
 - user:write:user:admin _(create users)_
 - user:update:user:admin _(required to assign/revoke a license tier)_
-- user:delete:user:admin
+- user:delete:user:admin _(delete users; also required for the `transfer_and_delete_user` connector action)_
 - group:write:administrator:admin
 - group:delete:administrator:admin
 
@@ -117,29 +136,27 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Zoom** and click **Add**. 
 </Step>
 <Step>
-Choose how to set up the new Zoom connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-- Add the connector to a managed app (select from the list of existing managed apps)
-
-- Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
-
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -170,35 +187,33 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-- [GitHub repository](https://github.com/conductorone/baton-zoom): Access the source code, report issues, or contribute to the project.
+- [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-zoom): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new Zoom connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Zoom connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-- Add the connector to a managed app (select from the list of existing managed apps)
-
-- Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
-
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -240,7 +255,7 @@ stringData:
   BATON_SYNC_INACTIVE_USERS: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -284,7 +299,7 @@ spec:
   </Step>
   <Step>
     Check that the connector data uploaded correctly. In C1, click **Apps**. On
-    the **Managed apps** tab, locate and click the name of the application you
+    the **Applications** tab, locate and click the name of the application you
     added the Zoom connector to. Zoom data should be found on the
     **Entitlements** and **Accounts** tabs.
   </Step>

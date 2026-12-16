@@ -19,7 +19,9 @@ The flow works like this:
 3. The identity provider verifies the user with the required authentication factors (such as MFA)
 4. Upon verification, the approval is processed with an audit trail of the enhanced authentication
 
-C1 implements the [RFC 9470 OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html), which means each approval requiring step-up authentication generates a new authentication challenge. In other words, authentication state isn't cached between approvals.
+C1 implements the [RFC 9470 OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html). C1 issues a new challenge for each approval that requires step-up authentication and does not reuse a previous approval's authentication result.
+
+Your identity provider may still use an existing sign-in session to satisfy a new challenge. If you use Microsoft Entra, enable **Require fresh sign-in** to have C1 request a new sign-in and verify the sign-in time for each approval that uses that provider.
 
 ## When to use step-up authentication
 
@@ -75,7 +77,9 @@ Select **OIDC - OpenID Connect** and **Web Application**, then click **Next**.
 Configure the application:
    - **Name**: C1 Step Up Authentication
    - **Grant type**: Authorization Code
-   - **Sign-in redirect URIs**: `https://accounts.conductor.one/auth/callback`
+   - **Sign-in redirect URIs** (use whichever matches your C1 tenant's domain):
+     - Default instance: `https://accounts.conductor.one/auth/callback`
+     - EU data residency instance: `https://accounts.c1eu.ai/auth/callback`
    - **Controlled access**: Select options based on your security requirements
 </Step>
 <Step>
@@ -109,7 +113,7 @@ Assign the policy to your C1 Step Up application.
 
 <Steps>
 <Step>
-In C1, navigate to **Admin** > **Integrations** > **Step up auth**.
+In C1, navigate to **Settings** > **Step-up authentication**.
 </Step>
 <Step>
 Click **Add step-up provider**.
@@ -148,8 +152,41 @@ Microsoft Entra supports two validation modes for step-up authentication:
 
 | Validation mode | How it works | Best for |
 | --- | --- | --- |
-| **OIDC** (Require re-authentication) | Uses OAuth max_age to force re-authentication. Pair with a Conditional Access policy targeting the Cloud App to require MFA. | Simpler setup, most deployments |
-| **ACRS** (Require authentication context) | Uses Microsoft's Authentication Context Class References. Requires creating authentication contexts and targeting them with Conditional Access policies. | Granular control, multiple authentication levels |
+| **OIDC** (Cloud apps) | Requests re-authentication. Pair with a Conditional Access policy targeting the Cloud App to require MFA. | Simpler setup, most deployments |
+| **ACRS** (Authentication contexts) | Uses Microsoft's Authentication Context Class References. Requires creating authentication contexts and targeting them with Conditional Access policies. | Granular control, multiple authentication levels |
+
+### Require fresh sign-in
+
+When available for your tenant, **Require fresh sign-in** is off by default and works with both validation modes. When you enable it, C1 includes `prompt=login` and `max_age=0` in each step-up authorization request to Entra. The `prompt=login` parameter tells Entra to prompt the approver to sign in again, even if they have an active single sign-on (SSO) session.
+
+C1 uses the `auth_time` claim in Entra's ID token to verify that the sign-in is fresh for the current approval. If the claim is missing, invalid, or too old, C1 rejects the step-up attempt. You can require MFA through an Entra Conditional Access policy.
+
+To enable **Require fresh sign-in**, add the `auth_time` claim to the ID token in Microsoft Entra, then turn the option on in C1.
+
+<Steps>
+<Step>
+In Microsoft Entra, open the C1 step-up app registration.
+</Step>
+<Step>
+Go to **Token configuration** > **Add optional claim**.
+</Step>
+<Step>
+Select the **ID** token type, choose `auth_time`, and click **Add**.
+</Step>
+<Step>
+In C1, navigate to **Settings** > **Step-up authentication**.
+</Step>
+<Step>
+Add or edit the Microsoft Entra provider, then select **Require fresh sign-in**.
+</Step>
+<Step>
+Save the configuration.
+</Step>
+</Steps>
+
+C1 now requests a new Entra sign-in for each approval that uses this provider and rejects the approval if the returned `auth_time` isn't recent enough.
+
+### Configure your validation mode
 
 <Tabs>
   <Tab title="OIDC mode (Cloud Apps)">
@@ -171,7 +208,9 @@ Click **New registration**.
 Configure the application:
    - **Name**: C1 Step-Up Authentication
    - **Supported account types**: Accounts in this organizational directory only (Single tenant)
-   - **Redirect URI**: Platform: Web, URI: `https://accounts.conductor.one/auth/callback`
+   - **Redirect URI**: Platform: Web. URI (use whichever matches your C1 tenant's domain):
+     - Default instance: `https://accounts.conductor.one/auth/callback`
+     - EU data residency instance: `https://accounts.c1eu.ai/auth/callback`
 </Step>
 <Step>
 Click **Register**.
@@ -270,7 +309,7 @@ Collect these values from Azure:
 
 <Steps>
 <Step>
-Navigate to **Admin** > **Integrations** > **Step up auth**.
+Navigate to **Settings** > **Step-up authentication**.
 </Step>
 <Step>
 Click **Add step-up provider** and select **Microsoft Entra**.
@@ -281,7 +320,8 @@ Enter the configuration details:
    - **Issuer URL**: `https://login.microsoftonline.com/{TENANT_ID}/v2.0` (replace `{TENANT_ID}` with your tenant ID)
    - **Client ID**: Your Application (client) ID from Azure
    - **Client secret**: The secret value from Step 4
-   - **Validation mode**: Select **Require re-authentication (OIDC)**
+   - **Validation mode**: Select **Cloud apps** (OIDC)
+   - To verify the sign-in time for each approval, follow [Require fresh sign-in](#require-fresh-sign-in).
 </Step>
 <Step>
 Save the configuration.
@@ -315,7 +355,9 @@ Click **New registration**.
 Configure the application:
    - **Name**: C1 Step-Up Authentication
    - **Supported account types**: Accounts in this organizational directory only (Single tenant)
-   - **Redirect URI**: Platform: Web, URI: `https://accounts.conductor.one/auth/callback`
+   - **Redirect URI**: Platform: Web. URI (use whichever matches your C1 tenant's domain):
+     - Default instance: `https://accounts.conductor.one/auth/callback`
+     - EU data residency instance: `https://accounts.c1eu.ai/auth/callback`
 </Step>
 <Step>
 Click **Register**.
@@ -409,7 +451,7 @@ Collect these values from Azure:
 
 <Steps>
 <Step>
-Navigate to **Admin** > **Integrations** > **Step up auth**.
+Navigate to **Settings** > **Step-up authentication**.
 </Step>
 <Step>
 Click **Add step-up provider** and select **Microsoft Entra**.
@@ -420,9 +462,10 @@ Enter the configuration details:
    - **Issuer URL**: `https://login.microsoftonline.com/{TENANT_ID}/v2.0` (replace `{TENANT_ID}` with your tenant ID)
    - **Client ID**: Your Application (client) ID from Azure
    - **Client secret**: The secret value from Step 3
-   - **Validation mode**: Select **Require ACRS**
+   - **Validation mode**: Select **Authentication contexts** (ACRS)
    - **Conditional Access IDs**: The authentication context ID(s) you created (for example, C1)
    - **Microsoft Tenant ID**: Your Azure tenant ID
+   - To verify the sign-in time for each approval, follow [Require fresh sign-in](#require-fresh-sign-in).
 </Step>
 <Step>
 Save the configuration.

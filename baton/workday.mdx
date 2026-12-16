@@ -1,8 +1,8 @@
 ---
 title: Set up a Workday connector
 og:title: Set up a Workday connector - C1 docs
-og:description: "C1 provides identity governance for Workday. Integrate your Workday instance with C1 for unified visibility and governance over user access."
-description: "C1 provides identity governance for Workday. Integrate your Workday instance with C1 for unified visibility and governance over user access."
+og:description: "C1 provides identity governance and just-in-time provisioning for Workday. Integrate your Workday instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
+description: "C1 provides identity governance and just-in-time provisioning for Workday. Integrate your Workday instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
 sidebarTitle: "Workday"
 ---
 
@@ -18,11 +18,13 @@ C1 offers two Workday connectors: Workday and Workday Accounts (WQL). How you wa
 | :--- | :--- | :--- |
 | Accounts                                          | Sync                | Sync                             |
 | Roles                                             | Sync                |                                  |
-| Security groups                                   | Sync                | Sync                             |
+| Security groups                                   | Sync, Provision\*\* | Sync                             |
 | Account type (Implementers and Integration Users) |                     | Sync                             |
 | Service centers                                   |                     | Sync                             |
 
 *If the Workday connector is configured using a custom report (see below), it can also pull in information on the account owner’s organization, title, and manager.
+
+**Provisioning applies to user-based security groups, and needs a JSON custom report.
 
 ## Capabilities
 
@@ -32,15 +34,11 @@ C1 offers two Workday connectors: Workday and Workday Accounts (WQL). How you wa
 | :--- | :--- | :--- |
 | Accounts | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
 | Roles | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
-| Security groups | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
+| Security groups | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| AI agents\*\* | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
+| Pre-hires | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
 
-### Custom report (CSV)
-
-| Resource | Sync | Provision |
-| :--- | :--- | :--- |
-| Accounts | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
-| Roles | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
-| Security groups |  |  |
+The Workday connector supports provisioning membership in **user-based security groups** when it's configured with a JSON custom report. See [Security group provisioning](#security-group-provisioning) for the setup it needs.
 
 ### API client
 
@@ -49,13 +47,62 @@ C1 offers two Workday connectors: Workday and Workday Accounts (WQL). How you wa
 | Accounts | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
 | Roles |  |  |
 | Security groups |  |  |
+| AI agents | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
+| Pre-hires | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |  |
+
+\*\*AI agents sync only when the custom report is configured with an API Client. With Basic Auth, leave **AI Agent** turned off: if it's on, the whole sync fails with an error saying AI agents need API Client credentials. Turn it off and sync again to recover. For a self-hosted connector, turning it off in C1 is not enough: also set `BATON_SYNC_RESOURCE_TYPES` to a list without `agent` (see [Secrets configuration](#secrets-configuration)).
+
+<Note>
+**AI agents are opt-in.** The connector syncs the agents registered in Workday's Agent System of Record (ASOR), including each agent's provider, platform, version, and skills. Turn on the **AI Agent** resource type in C1 after the API client has the ASOR access described below. Without the **Agent System of Record** scope or the **Setup: Agents** domain, the whole sync fails with an error naming the missing access. Agents are synced as standalone resources and are not yet linked to the Agent System User accounts they run as.
+</Note>
+
+The connector syncs Workday Recruiting candidates who have a pre-hire record and are not workers yet, so they're in C1 before their first day. Each pre-hire includes their personal email (the home email on their pre-hire record), the email they applied with, their home city, region, postal code, and country, the job requisition and recruiting stage they're being hired through, and their recruiter's name and employee ID. Street lines of the home address sync only when **Sync Pre-Hire Street Address** is on.
+
+The recruiter is Workday's delivered **Recruiter** organization role on the supervisory organization of the candidate's job requisition. Candidates applying through an evergreen requisition sync without a recruiter. Pre-hires created outside Workday Recruiting aren't synced.
+
+Once a pre-hire is hired, they stop syncing as a pre-hire and sync as an account instead. C1 shows them as two separate users and doesn't link them automatically. A pre-hire with no home email on their pre-hire record syncs without an email address.
+
+<Note>
+**Pre-hires are opt-in.** Turn on the **Pre-Hire** resource type in C1 after the account has the access in [Pre-hire access](#pre-hire-access). Without it, the whole sync fails with an error naming the missing access.
+</Note>
+
+When the connector is self-hosted and uses API Client mode (Option 3), it can also report changed workers between full syncs (incremental sync). The cloud-hosted connector doesn't use this yet. It reads the worker transaction log, so hires, terminations, and job or contact changes refresh the affected accounts. A change entered ahead of its effective date refreshes the account once it takes effect. Role and security group membership changes aren't in the worker transaction log, and a deleted worker isn't removed, so both still wait for the next full sync. This needs **Get** access on the **Worker Data: Public Worker Reports** domain for the API client's security group.
+
+### Connector actions
+
+Connector actions are custom capabilities that extend C1 automations with app-specific operations. With every authentication method, the Workday connector can write a worker's work email and work phone back to Workday, so you can keep them in sync from C1 with attribute push rules or the [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) automation step.
+
+| Action name | Additional fields | Description |
+|-------------|-------------------|-------------|
+| update_profile | `user_id` (resource ID, required), `email` (string, optional), `phone` (string, optional) | Sets the worker's primary work email, and adds one if the worker has none. Changes the number of the worker's primary work phone. Set at least one of `email` or `phone`. |
+
+Workday applies the change as a completed Work Contact Change event, skipping its review step.
+
+To use this action:
+
+- The Workday account whose credentials the connector uses (the report owner, or the account the API client's refresh token belongs to) must be in a security group with:
+  - **Get** and **Put** integration permissions on the **Person Data: Work Contact Information** domain (**Contact Information** functional area)
+  - Permission to initiate **Change Work Contact Information (Web Service)** in the **Work Contact Change** business process security policy
+- If you authenticate with an API client (Options 2 and 3 below), also add the **Contact Information** scope to the API client.
+- With a custom report, the report's `user_id` column must hold the worker's **Employee ID** or **Contingent Worker ID**.
+- In the **Perform connector action** automation step, set the user to the **C1 resource ID** of the worker's account in C1, not the Workday worker ID. A Workday ID fails with `resource <worker ID> with type user was not found`.
+
+<Note>
+**An email can be added; a phone can only be updated.** Home (personal) email addresses and phones aren't changed.
+
+To update a phone, the worker must already have a primary **work** phone, or the action fails with `the worker has no primary work phone to update`. That failure refuses the whole request, email included: to add an email for a worker with no primary work phone, send `email` without `phone`. The new number keeps that phone's country and device type. Send the number with or without its country code. A country code that differs from the current phone's, or any country code when the current phone has none, fails with `phone number's country code doesn't match the current work phone; send the number without the country code`. Clearing the email or phone isn't supported.
+</Note>
+
+<Tip>
+To keep C1 from re-sending a value Workday already has, sync the same attribute back: include the `email` column in a custom report, and add a work phone column with the `phone` XML alias through the report's additional fields.
+</Tip>
 
 ## Gather Workday credentials 
 
 Configuring the connector requires you to pass in credentials generated in Workday. Gather these credentials before you move on. 
 
 <Tip>
-To authenticate with Workday, you can use a Report-as-a-service (RaaS) **custom report** in CSV or JSON format (with either Basic Auth or API Client), or directly an **API Client** with OAuth.
+To authenticate with Workday, you can use a Report-as-a-service (RaaS) **custom report** in JSON format (with either Basic Auth or API Client), or directly an **API Client** with OAuth.
 
 **Which authentication method should I use?** 
 
@@ -88,11 +135,11 @@ When setting data sources, disable the **Optimized for Performance** option and 
 </Step>
 </Steps>
 
-At this point, you can create the custom report in either JSON (recommended) or CSV format by following the relevant directions below. 
+At this point, you can create the custom report by following the directions below.
 
-### Expected custom report contents when using the JSON format
+### Expected custom report contents
 
-When using the JSON format for custom reports, the connector expects a specific structure. Below is a table of the supported fields:
+The connector reads the custom report in JSON format and expects a specific structure. Below is a table of the supported fields:
 
 **Suggested Data Source:** All Active and Terminated Workers
 
@@ -115,10 +162,43 @@ Notes:
 - The order of the fields does not matter.
 - The `Column Heading Override XML Alias` value MUST match `Column Heading Override`.
 - You may substitute the suggested Workday object fields with alternatives as long as they provide equivalent data.
+- To sync extra worker attributes (such as cost center or location), add them as columns and enter their **Column Heading Override XML Alias** values in **Additional report fields** when you configure the connector.
+- Each name in **Additional report fields** must match a column's **Column Heading Override XML Alias** exactly. If a name matches no column in the report, the sync fails with `configured additional fields not found in report: [...]`; correct or remove the names it lists.
+- The connector skips a worker with neither a `first_name` nor a `last_name` value. It logs the skip at debug level, which the default log level hides, or as a warning if the row has no `user_id`, `email` or name at all.
 
-#### Expected custom report contents when using the CSV format
+<Warning>
+   **CSV custom reports are deprecated.** Connectors already set up with a CSV report URL keep syncing, but new connectors should use a JSON report. To move a connector from CSV to JSON, create a **new** report with the fields above and switch the connector to its JSON URL in the same change.
 
-Add the following fields to the custom report **in this order**: 
+   In the new report, `user_id` must hold the same Employee ID values as the CSV report's **Employee ID** column. With any other identifier, C1 deletes and recreates every account and its grants.
+
+   Do not edit the existing CSV report in place. Until the URL changes, the connector reads that report as CSV, by column position. If the edited report has fewer than 8 columns, every sync fails with `custom report have less columns than expected`, and C1 keeps the existing accounts. With 8 or more columns, the sync gives every account the wrong ID, and C1 deletes and recreates all accounts and their grants. The anomaly pause in C1 does not hold this sync, since the account count does not drop.
+
+   Changing only the URL is not enough either. A CSV report's columns do not match the fields above, so the sync fails with `report has <N> rows but none has a first_name or last_name`, and C1 keeps the existing accounts.
+
+   After the switch, role IDs change, so C1 recreates the roles and their grants. Turn on the **Security Group** resource type for the connector in C1 if it is off. Security groups do not sync while it is off. For a self-hosted connector with `BATON_SYNC_RESOURCE_TYPES` set, also add `group` to it.
+
+   To switch back to the CSV report, turn off **Security Group** first, while the JSON URL is still set. For a self-hosted connector, also remove `group` from `BATON_SYNC_RESOURCE_TYPES` if it is set. With **Security Group** on, every CSV sync fails with `invalid resource type 'group' in filter`, and the **Security Group** row no longer appears under **Resource capabilities**. If you already switched back, set the JSON URL again, turn off **Security Group**, remove `group` from `BATON_SYNC_RESOURCE_TYPES` if you set it, then switch to the CSV URL.
+</Warning>
+
+### Security group provisioning
+
+When the report includes the `security_groups` column, C1 can add users to and remove them from **user-based security groups**. Other group types, such as role-based security groups, sync as usual but can't be provisioned, because Workday derives their membership from role and organization assignments.
+
+To provision security groups:
+
+- The report's `user_id` column must hold the worker's **Employee ID** or **Contingent Worker ID**, so the connector can find the worker's Workday account.
+- The Workday account whose credentials the connector uses (the report owner) must be in a security group with these domain permissions, both in the **System** functional area:
+  - **User-Based Security Group Administration**: Get and Put (granting the parent **Security Administration** domain also covers it)
+  - **Workday Accounts**: Get
+- If you authenticate with a custom report and API client (Option 2 below), also add the **System** scope to the API client.
+
+<Note>
+   Duplicate `user_id` rows in the JSON report are reduced to a single record: the active record wins, and the record that loses is discarded whole, taking its roles and security groups with it.
+</Note>
+
+#### Legacy CSV report contents (deprecated)
+
+Connectors still on a CSV report need these fields **in this order**:
 
    * Active Status
    * User Name
@@ -128,6 +208,10 @@ Add the following fields to the custom report **in this order**:
    * Role Name
    * Organization
    * Organization Type
+
+   These columns are read by position, so their headers don't matter. To sync extra worker attributes (such as cost center or location), add them as columns after **Organization Type** and enter their column headers in **Additional report fields** when you configure the connector. Workday uses each column's **Column Heading Override XML Alias** as its CSV header (for example `Cost_Center`), so enter that value. Values are read from each worker's first row and trimmed, and blank or whitespace-only values are left out of the profile. If a header matches a built-in profile key (`first_name`, `last_name`, `security_group` or `email`), the built-in value is kept.
+
+   Each name in **Additional report fields** must match a CSV column header exactly. Matching is case-sensitive and spaces are not trimmed. If a name doesn't match any column, the sync fails with `configured additional fields not found in report: [...]`; correct or remove the names it lists. A name that matches no column doesn't fail the sync if it's a built-in profile key (`first_name`, `last_name`, `security_group`, `email`) or a standard JSON report field name (such as `manager_email`); it's skipped.
 
 <Tip>
    The fields needed in custom reports can vary depending on how your Workday installation is configured. Contact C1 support if you need help figuring out which fields to include.   
@@ -145,7 +229,7 @@ On the **Report Definition** page, click the **Related Actions** (three dots) bu
 Navigate to **Actions** > **Web Service** > **View URLs**. 
 </Step>
 <Step>
-Right-click on the **JSON** or **CSV** (as relevant) URL, then carefully copy and save it. 
+Right-click on the **JSON** URL, then carefully copy and save it. The URL includes `format=json`.
 </Step>
 </Steps>
 **Done.** Next, move on to the connector configuration instructions.
@@ -172,13 +256,13 @@ A user with the permission to create a new API client in Workday must perform th
 
 <Steps>
 <Step>
-In Workday, use the search bar to look up "Register API Client for Integrations". Make sure to select this name from the results, not the similarly named "Register API Client".
+In Workday, use the search bar to look up "Register API Client for Integrations". Make sure to select this name from the results, not the similarly named "Register API Client". A client created with "Register API Client" issues a new refresh token each time it is used and invalidates the previous one, and the connector can't start with a refresh token that changes.
 </Step>
 <Step>
 Give the new API client a name, such as "C1 integration (report OAuth)".
 </Step>
 <Step>
-In the **Scopes** box, select **Tenant Non-Configurable**. Also search for "Staffing" and select **Staffing** and **Organizations and Roles**, then click **OK**.
+In the **Scopes** box, select **Tenant Non-Configurable**. Also search for "Staffing" and select **Staffing** and **Organizations and Roles**. (Optional) To provision security groups, also select **System**. To sync AI agents, also select **Agent System of Record**, and make sure the report owner has View access to the **Setup: Agents** domain. To sync pre-hires, also select **Recruiting** and **Pre-Hire Process** (see [Pre-hire access](#pre-hire-access)). Click **OK**.
 
 <Warning>
 The **Tenant Non-Configurable** scope is required for custom report OAuth authentication. Without it, OAuth token requests will be rejected.
@@ -214,6 +298,11 @@ Click **OK**.
 Carefully copy and save the new refresh token.
 </Step>
 </Steps>
+
+<Note>
+A connector that runs continuously, such as a self-hosted connector, doesn't need a restart to keep syncing and provisioning.
+</Note>
+
 **Done.** Next, move on to the connector configuration instructions.
 
 ### Option 3: Authenticate using API client credentials (OAuth)
@@ -269,7 +358,7 @@ Create a new security group. Give it a name, such as "C1 integration security gr
 On the new group's **Domain Security Policy Permissions** tab, leave the **Select All** box checked.
 </Step>
 <Step>
-Click the **+** icon to create six (or seven, see below) new rows, and fill them out as follows:
+Click the **+** icon to create six (or more, see below) new rows, and fill them out as follows:
 
     Row 1:
 
@@ -305,6 +394,20 @@ Click the **+** icon to create six (or seven, see below) new rows, and fill them
 
     * View/Modify Access: **View Only**
     * Domain Security Policy: **Worker Data: Staffing Business Title**
+
+    Row 8 (needed only to sync AI agents):
+
+    * View/Modify Access: **View Only**
+    * Domain Security Policy: **Setup: Agents**
+
+    Row 9 (needed only for incremental sync on a self-hosted connector in API Client mode; a second row for the same domain):
+
+    * View/Modify Access: **Get Only**
+    * Domain Security Policy: **Worker Data: Public Worker Reports**
+
+    If your tenant shows a separate **Integration Permissions** grid, set **Get Only** for **Worker Data: Public Worker Reports** there instead of adding Row 9.
+
+    Rows 10 to 14 (needed only to sync pre-hires): one row for each domain in [Pre-hire access](#pre-hire-access) other than **Worker Data: Public Worker Reports** (Row 1), each with View/Modify Access **Get Only**.
 </Step>
 <Step>
 Click **OK**.
@@ -342,7 +445,7 @@ Review the changes and if everything looks good, click the **Confirm** checkbox,
 
 <Steps>
 <Step>
-In Workday, use the search bar to look up "Register API Client for Integrations". Make sure to select this name from the results, not the similarly named "Register API Client".
+In Workday, use the search bar to look up "Register API Client for Integrations". Make sure to select this name from the results, not the similarly named "Register API Client". A client created with "Register API Client" issues a new refresh token each time it is used and invalidates the previous one, and the connector can't start with a refresh token that changes.
 </Step>
 <Step>
 Give the new API client a name, such as "C1 integration".
@@ -351,7 +454,7 @@ Give the new API client a name, such as "C1 integration".
 In the **Integration System User** field, select the ISU you created earlier. This is crucial for associating the API client with the correct permissions.
 </Step>
 <Step>
-In the **Scopes** box, search for "Staffing". Select **Staffing** and **Organizations and Roles** and click **OK**.
+In the **Scopes** box, search for "Staffing". Select **Staffing** and **Organizations and Roles** and click **OK**. To sync AI agents, also select **Agent System of Record**. To sync pre-hires, also select **Recruiting** and **Pre-Hire Process**.
 </Step>
 <Step>
 The newly created client's client ID and client secret are shown. Carefully copy and save these credentials.
@@ -379,7 +482,25 @@ Click **OK**.
 Carefully copy and save the new refresh token.
 </Step>
 </Steps>
+
+<Note>
+The connector uses the refresh token to get a short-lived access token, and requests a new access token on its own before the current one expires. A connector that runs continuously, such as a self-hosted connector, doesn't need a restart to keep syncing and provisioning.
+</Note>
+
 **Done.** Next, move on to the connector configuration instructions. 
+
+## Pre-hire access
+
+To sync pre-hires, the account the connector runs as (the report owner for Options 1 and 2, the ISU for Option 3) needs **Get** access to these domains:
+
+- **Candidate Data: Job Application**
+- **Manage Pre-Hire Process: Manage Pre-Hires**
+- **Pre-Hire Data: Name and Contact Information** (named **Applicant Data: Contact Information** in Workday's API docs)
+- **Job Requisition Data**
+- **Manage: Organization Integration**
+- **Worker Data: Public Worker Reports**
+
+With an API client (Options 2 and 3), also select the **Recruiting**, **Pre-Hire Process**, **Organizations and Roles**, and **Staffing** scopes on the client.
 
 ## Configure the Workday connector
 
@@ -397,27 +518,26 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Workday** and click **Add**. 
 </Step>
 <Step>
-Choose how to set up the new Workday connector: 
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   * Add the connector to a managed app (select from the list of existing managed apps)
-
-   * Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed. 
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
@@ -425,22 +545,22 @@ Find the **Settings** area of the page and click **Edit**.
 <Step>
 If using a custom report with Basic Auth (Option 1), select **Custom Report with Basic Auth** and fill out the form:
 
-   1. Enter the **Report URL**, **Report username**, and **Report user password** in the relevant fields.
+   1. Enter the **Report URL**, **Report Username**, and **Report Password** in the relevant fields.
 
-   2. **Optional.** To include extra Workday data in the sync, in the **Additional report fields** field, enter any additional field names from the Workday JSON report that you want to include in user profiles. Press **Enter** between each field name.
+   2. **Optional.** To include extra Workday data in the sync, in the **Additional report fields** field, enter any additional field names from the custom report (their XML aliases) that you want to include in user profiles. Press **Enter** between each field name.
 
-      This option surfaces *extra* single-value fields from your report as [user profile attributes](/product/admin/attributes). It is separate from the built-in fields listed in [Expected custom report contents when using the JSON format](#expected-custom-report-contents-when-using-the-json-format), which the connector parses natively during the core sync. Fields that return multiple values (such as `roles` or `security_groups`) are not supported as additional report fields — but `roles` and `security_groups` are still synced as entitlements when included in your report under the expected column headings.
+      Fields that return multiple values (such as `roles` or `security_groups`) are not supported.
 </Step>
 <Step>
 If using a custom report with OAuth (Option 2), select **Custom Report with API Client** and fill out the form:
 
    1. Enter the **Report URL** in the relevant field.
 
-   2. Enter the **Client ID**, **Client secret**, **Refresh token**, and **Tenant Name** from the API client you registered for this report.
+   2. Enter the **Client ID**, **Client secret**, and **Refresh token** from the API client you registered for this report. For **Tenant Name**, enter the tenant segment from your Report URL — it's the value between `/customreport2/` and the next `/` (for example, in `https://wd2-impl-services1.workday.com/ccx/service/customreport2/acme/...`, the tenant is `acme`).
 
-   3. **Optional.** Enter any additional field names from the Workday JSON report in the **Additional report fields** field. Press **Enter** between each field name.
+   3. **Optional.** Enter any additional field names from the custom report (their XML aliases) in the **Additional report fields** field. Press **Enter** between each field name.
 
-      This option surfaces *extra* single-value fields from your report as [user profile attributes](/product/admin/attributes). It is separate from the built-in fields listed in [Expected custom report contents when using the JSON format](#expected-custom-report-contents-when-using-the-json-format), which the connector parses natively during the core sync. Fields that return multiple values (such as `roles` or `security_groups`) are not supported as additional report fields — but `roles` and `security_groups` are still synced as entitlements when included in your report under the expected column headings.
+      Fields that return multiple values (such as `roles` or `security_groups`) are not supported.
 </Step>
 <Step>
 If using an API client (Option 3), select **API Client** and fill out the form:
@@ -450,6 +570,9 @@ If using an API client (Option 3), select **API Client** and fill out the form:
    2. **Optional.** Enter the full URL of your Workday tenant in the **Workday URL** field. Defaults to `https://wd2-impl-services1.workday.com` — only change this if your tenant uses a different URL.
 
    3. Enter the Workday tenant name in the **Tenant Name** field.
+</Step>
+<Step>
+**Optional.** To include the street lines of pre-hires' home addresses, turn on **Sync Pre-Hire Street Address**.
 </Step>
 <Step>
 Click **Save**.
@@ -470,31 +593,32 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-workday): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-workday): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new Workday connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new Workday connector: 
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   * Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-   * Add the connector to a managed app (select from the list of existing managed apps)
-   * Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed. 
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -524,30 +648,40 @@ stringData:
   BATON_CLIENT_SECRET: <C1 client secret>
 
   # Option 1: Custom report with Basic Auth
-  BATON_WORKDAY_FETCH_USERS_FROM_CUSTOM_REPORT: true
+  BATON_WORKDAY_FETCH_USERS_FROM_CUSTOM_REPORT: "true"
   BATON_WORKDAY_REPORT_URL: <Workday custom report URL>
   BATON_WORKDAY_REPORT_USERNAME: <Workday username of the user who created the report>
   BATON_WORKDAY_REPORT_PASSWORD: <Workday password of the user who created the report>
-  BATON_WORKDAY_ADDITIONAL_REPORT_FIELDS: <List of additional field names from the Workday JSON report to include in user profiles>
+  BATON_WORKDAY_ADDITIONAL_REPORT_FIELDS: <List of additional field names from the Workday custom report (their XML aliases) to include in user profiles>
 
   # Option 2: Custom report with OAuth (refresh token must belong to the report owner)
-  BATON_WORKDAY_FETCH_USERS_FROM_CUSTOM_REPORT: true
+  BATON_WORKDAY_FETCH_USERS_FROM_CUSTOM_REPORT: "true"
   BATON_WORKDAY_REPORT_URL: <Workday custom report URL>
   BATON_WORKDAY_CLIENT_ID: <Workday API client ID>
   BATON_WORKDAY_CLIENT_SECRET: <Workday API client secret>
-  BATON_WORKDAY_REFRESH_TOKEN: <Refresh token generated for the report owner>
+  BATON_REFRESH_TOKEN: <Refresh token generated for the report owner>
   BATON_TENANT_NAME: <Workday tenant name>
-  BATON_WORKDAY_ADDITIONAL_REPORT_FIELDS: <List of additional field names from the Workday JSON report to include in user profiles>
+  BATON_WORKDAY_ADDITIONAL_REPORT_FIELDS: <List of additional field names from the Workday custom report (their XML aliases) to include in user profiles>
 
   # Option 3: API client with OAuth
   BATON_WORKDAY_CLIENT_ID: <Workday API client ID>
   BATON_WORKDAY_CLIENT_SECRET: <Workday API client secret>
-  BATON_WORKDAY_REFRESH_TOKEN: <Workday API client refresh token>
+  BATON_REFRESH_TOKEN: <Workday API client refresh token>
   BATON_WORKDAY_URL: <Workday API URL>
   BATON_TENANT_NAME: <Workday tenant name>
+
+  # Optional: include if you want C1 to provision access using this connector
+  BATON_PROVISIONING: "true"
+
+  # Optional, any option: include the street lines of pre-hires' home addresses
+  BATON_WORKDAY_PRE_HIRE_STREET_ADDRESS: "true"
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
+
+<Note>
+A self-hosted run with no resource type selection includes AI agents and pre-hires, so it fails with Basic Auth (Option 1), without the ASOR access above, or without the [pre-hire access](#pre-hire-access). To leave them out, set `BATON_SYNC_RESOURCE_TYPES` (`--sync-resource-types` on the CLI): `user,role,group` for JSON custom reports, `user,role` for CSV, or `user` for API client (Option 3). Add `pre_hire` to sync pre-hires. Separate the types with commas and no spaces: `user, role` fails with `invalid resource type ' role' in filter`.
+</Note>
 
 #### Deployment configuration
 
@@ -567,7 +701,7 @@ spec:
     metadata:
       labels:
         app: baton-workday
-        baton: true
+        baton: "true"
         baton-app: workday
     spec:
       containers:
@@ -589,14 +723,14 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files. 
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Workday connector to. Workday data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Workday connector to. Workday data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 **Done.** Your Workday connector is now pulling access data into C1.
 
 ## Troubleshooting the Workday connector
 
-Make sure that the integration security group you created when configuring the connector has the domain security policy applied to **Report/Task Permissions** only. 
+Make sure that the integration security group you created when configuring the connector has the domain security policies applied to **Report/Task Permissions**. For incremental sync, the Get Only access on **Worker Data: Public Worker Reports** can sit there (Row 9) or under **Integration Permissions**.
 
 <Steps>
 <Step>
@@ -611,3 +745,34 @@ Make sure that **Worker Data: Public Worker Reports** is shown in the **Domain S
 </Steps>
 </Tab>
 </Tabs>
+
+## Troubleshooting AI agent sync
+
+### AI agent sync fails with "AI agents need API Client credentials"
+
+The **AI Agent** resource type is turned on for an app that uses Basic Auth (Option 1). Basic Auth can't call Workday's Agent System of Record API, so the whole sync fails, not only AI agents.
+
+To fix it, do one of the following, then sync again:
+
+- Turn off **AI Agent** for the connector in C1. For a self-hosted connector, also set `BATON_SYNC_RESOURCE_TYPES` to a list without `agent` (see [Secrets configuration](#secrets-configuration)).
+- Switch to a custom report with API Client (Option 2) or to API client (Option 3).
+
+### AI agent sync fails with "the API client needs the Agent System of Record scope"
+
+The API client can't read the Agent System of Record, so the whole sync fails, not only AI agents.
+
+To fix it, do one of the following, then sync again:
+
+- Add the **Agent System of Record** scope to the API client, and give the account it runs as View access to the **Setup: Agents** domain (see [Gather Workday credentials](#gather-workday-credentials)).
+- Turn off **AI Agent** for the connector in C1. For a self-hosted connector, also set `BATON_SYNC_RESOURCE_TYPES` to a list without `agent` (see [Secrets configuration](#secrets-configuration)).
+
+## Troubleshooting pre-hire sync
+
+### Pre-hire sync fails with "failed to list pre-hires"
+
+The account the connector runs as can't read Workday Recruiting or pre-hire data, so the whole sync fails, not only pre-hires.
+
+To fix it, do one of the following:
+
+- Give the account the access in [Pre-hire access](#pre-hire-access), and add the listed scopes to the API client.
+- Turn off **Pre-Hire** for the connector in C1, or remove `pre_hire` from `BATON_SYNC_RESOURCE_TYPES` for a self-hosted connector.

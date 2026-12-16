@@ -8,13 +8,37 @@ sidebarTitle: "HubSpot"
 
 ## Capabilities
 
-| Resource | Sync | Provision |
-| :--- | :--- | :--- |
-| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
-| Teams | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Roles* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Resource | Sync | Provision | Lifecycle actions |
+| :--- | :--- | :--- | :--- |
+| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |  |
+| Teams | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Roles* | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
+| Users | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |  |
 
 *HubSpot roles are only supported on the free or higher versions of **Marketing Hub, Sales Hub, Service Hub,** and **Content Hub**. Role syncing and provisioning via this connector are not available when using any other HubSpot product or version. 
+
+## Provisioning
+
+C1 can provision access in HubSpot using this connector. Provisioning requires the `settings.users.write` scope on the service key, plus `settings.users.teams.write` to manage team membership (see the credentials steps below). The connector must also run with provisioning enabled (`BATON_PROVISIONING=true` when self-hosted).
+
+| Operation | Supported | Notes |
+| :--- | :--- | :--- |
+| Grant / revoke a **Role** | Yes | Granting a role replaces all of the user's current roles, and revoking a role clears all of them. The **Super Admin** role cannot be assigned through the HubSpot API. |
+| Grant a **Team** membership (primary or secondary) | Yes | Adds the user to the team as a primary or secondary member. |
+| Revoke a **primary Team** membership | Yes | |
+| Revoke a **secondary Team** membership | No | The revoke fails with `revoking secondary team membership is not supported by the HubSpot API`. Remove the membership manually in HubSpot. |
+| Create a **User** account | Yes | Invites the user to the HubSpot portal by email. No password is set — the user completes setup from the invitation email. |
+| Delete a **User** account | Yes | Removes the user from the HubSpot portal. |
+
+<Note>
+Granting or revoking a team membership through C1 also leaves a user who has more than one role in HubSpot with only the first one.
+</Note>
+
+<Note>
+HubSpot provides no API to re-enable a deactivated user. To restore access for a user who was deactivated in HubSpot, delete the account and re-invite it. This creates a new account and does not preserve the previous user's history.
+</Note>
+
+Deactivated HubSpot users continue to appear in C1 with their existing entitlement grants, because the account still exists in HubSpot. Enable **user status** syncing (see the configuration steps below) to have these users flagged as disabled in C1.
 
 ## Gather HubSpot credentials 
 
@@ -24,47 +48,50 @@ Configuring the connector requires you to pass in credentials generated in HubSp
 A user with the **Super admin** role in HubSpot must perform this task.
 </Warning>
 
-### Create a private app and generate an access token
+<Note>
+**Using a legacy private app?** HubSpot no longer allows creating legacy private apps, and existing private app tokens stop being supported in September 2027. Existing connectors keep working until then. To migrate, create a service key with the same scopes by following the steps below, then paste it into the connector's **Access Token** field in place of the private app token. No other configuration changes are needed.
+</Note>
+
+### Create a service key
 
 <Steps>
 <Step>
-Log into HubSpot and navigate **Settings** > **Private Apps**.
+Log into HubSpot and navigate to **Development** > **Keys** > **Service keys**.
 </Step>
 <Step>
-Click **Create a private app**
+Click **Create service key**.
 </Step>
 <Step>
-On the **Basic info** tab, enter a name (such as "C1") and description for the new app.
+Enter a name for the key, such as "C1".
 </Step>
 <Step>
-On the **Scopes** tab, select the following scopes:
+Add the following scopes:
 
-  In the **Settings** area:
-
-   - `settings.users` - Read
-   - `settings.users.teams` - Read
-
-  In the **Standard** area:
-
-  - `account-info.security.read` - Request
-  - `integration-sync` - Request
-  - `oauth` - Request
+  - `settings.users.read`
+  - `settings.users.teams.read`
+  - `account-info.security.read`
+  - `integration-sync`
+  - `oauth`
 </Step>
 <Step>
-**Optional.** If you want to use C1 to provision roles, search for and add either `settings.users.write` OR `crm.objects.users.write`.
+**Optional.** If you want to use C1 to provision users (invite, deactivate) or manage role membership, add `settings.users.write`. To manage team membership, also add `settings.users.teams.write`.
 </Step>
 <Step>
-**Optional.** To sync user status, search for and add the `crm.objects.users.read` scope to the app.
+**Optional.** To sync user status, add the `crm.objects.users.read` scope.
 </Step>
 <Step>
-Click **Create app** and confirm your action.
+Click **Create**.
 </Step>
 <Step>
-The new private app's token is shown. Carefully copy and save the token.
+Open the new service key, click **Show**, and then **Copy**. Carefully save the key.
 </Step>
 </Steps> 
 
-**Done.** Next, move on to the connector configuration instructions. 
+<Tip>
+HubSpot lets you rotate service keys manually or on a schedule. Rotating a key expires the previous one, so update the connector's **Access Token** with the new key whenever you rotate it.
+</Tip>
+
+**That's it!** Next, move on to the connector configuration instructions. 
 
 ## Configure the HubSpot connector
 
@@ -81,38 +108,37 @@ To complete this task, you'll need:
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **HubSpot** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new HubSpot connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 Find the **Settings** area of the page and click **Edit**.
 </Step>
 <Step>
-Paste the private app access token into the **Access Token** field.
+Paste the service key into the **Access Token** field.
 </Step>
 <Step>
 **Optional**. If you want to sync user statuses from Hubspot, click to **Enable user status**.
 
-   This option requires the `crm.objects.users.read` scope, so make sure you've added it to your private app before you proceed.
+   This option requires the `crm.objects.users.read` scope, so make sure you've added it to your service key before you proceed.
 </Step>
 <Step>
 Click **Save**.
@@ -122,7 +148,7 @@ The connector's label changes to **Syncing**, followed by **Connected**. You can
 </Step>
 </Steps>
 
-**Done.** Your HubSpot connector is now pulling access data into C1.
+**That's it!** Your HubSpot connector is now pulling access data into C1.
 </Tab>
 
 <Tab title="Self-hosted">
@@ -132,33 +158,32 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [GitHub repository](https://github.com/conductorone/baton-hubspot): Access the source code, report issues, or contribute to the project.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-hubspot): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new HubSpot connector
 
 <Steps>
 <Step>
-In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
 </Step>
 <Step>
 Search for **Baton** and click **Add**.
 </Step>
 <Step>
-Choose how to set up the new HubSpot connector:
+Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-   - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-
-   - Add the connector to a managed app (select from the list of existing managed apps)
-
-   - Create a new managed app
+If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
 </Step>
 <Step>
-Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-
-   If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+Set the connector's **Name** and, optionally, a **Description**.
 </Step>
 <Step>
-Click **Next**.
+Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+</Step>
+<Step>
+Click **Add**. The connector is created and its configuration page opens.
 </Step>
 <Step>
 In the **Settings** area of the page, click **Edit**.
@@ -189,16 +214,16 @@ stringData:
   BATON_CLIENT_SECRET: <C1 client secret>
   
   # HubSpot credentials
-  BATON_TOKEN: <HubSpot private access token>
+  BATON_TOKEN: <HubSpot service key>
 
-  # Optional: include if you want to sync user statuses (requires the crm.objects.users.read scope on the private app)
+  # Optional: include if you want to sync user statuses (requires the crm.objects.users.read scope on the service key)
   BATON_USER_STATUS: true
 
   # Optional: include if you want C1 to provision access using this connector
   BATON_PROVISIONING: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -240,15 +265,10 @@ spec:
 Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
 </Step>
 <Step>
-Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the HubSpot connector to. HubSpot data should be found on the **Entitlements** and **Accounts** tabs.
+Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the HubSpot connector to. HubSpot data should be found on the **Entitlements** and **Accounts** tabs.
 </Step>
 </Steps>
 
-**Done.** Your HubSpot connector is now pulling access data into C1.
+**That's it!** Your HubSpot connector is now pulling access data into C1.
 </Tab>
 </Tabs>
-
-
-
-
-

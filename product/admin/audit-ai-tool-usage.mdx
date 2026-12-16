@@ -1,17 +1,13 @@
 ---
 title: Audit AI tool usage
-description: What C1 logs for every AI tool call and AI system event, and where to find audit export options.
+description: What C1 logs for AI tool calls, MCP resource reads, and AI system events, and where to find audit export options.
 og:title: Audit AI tool usage - C1 docs
-og:description: What C1 logs for every AI tool call and AI system event, and where to find audit export options.
+og:description: What C1 logs for AI tool calls, MCP resource reads, and AI system events, and where to find audit export options.
 ---
 
-{/* Editor Refresh: 2026-05-08 */}
+{/* Editor Refresh: 2026-11-02 */}
 
-<Note>
-**Activation required.** AI access management must be enabled for your tenant before you can use it. To get started, [contact the C1 support team](mailto:support@c1.ai) for a walkthrough.
-</Note>
-
-Every tool call that flows through C1 MCP is logged. This page covers what's captured and how to export it for long-term retention, SIEM ingestion, or compliance reviews.
+Every tool call and resource read that flows through C1 MCP is logged. This page covers what's captured and how to export it for long-term retention, SIEM ingestion, or compliance reviews.
 
 ## What gets logged
 
@@ -28,6 +24,12 @@ Each tool call produces one audit log entry with:
 | **Denial reason** | Populated when result = denied (for example, "tool not in user's access profile", "kill switch active", "client closed") |
 | **Latency** | Round-trip time for the call |
 
+<Note>
+When authorization inside a tool refuses a call, such as a service principal with read-only access calling a write tool, the system log records the status `MCP_TOOL_CALL_RESULT_STATUS_DENIED` with response code 403. Failures from the tool itself carry the HTTP code that matches their cause, such as 400, 401, 403, or 404. To catch permission denials in your SIEM or alerting rules, match on `MCP_TOOL_CALL_RESULT_STATUS_DENIED` and 403.
+</Note>
+
+Each MCP resource read also produces an audit log entry. It includes the end user, AI client, MCP server, resource URI or URI template, result, denial reason when applicable, latency, and response byte count. C1 does not store resource content in the audit event.
+
 In addition to tool call events, the following non-call events are also captured:
 
 - Access request submitted / approved / denied
@@ -36,6 +38,7 @@ In addition to tool call events, the following non-call events are also captured
 - AI client registered / state changed (active → hidden → closed → deleted)
 - Kill switch flipped (tenant, server, tool, or client level)
 - Tenant defaults changed
+- Guardrail policy decision (block, curated hook dispatch, or an observe-mode rule that would have blocked) — logged as its own event linked to the tool call, not as a field on the tool call entry above
 
 ## Review AI agent conversations
 
@@ -50,4 +53,3 @@ When an approval policy step is assigned to an agent, each evaluation is attribu
 ## Export the audit log
 
 AI tool usage events are included in the C1 system log. To set up export to S3 or another data source for SIEM ingestion, see [System logs](/product/admin/system-log).
-

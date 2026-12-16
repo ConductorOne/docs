@@ -8,27 +8,111 @@ sidebarTitle: "ArgoCD"
 
 ## Capabilities
 
-| Resource | Sync | Provision |
+| Resource | Sync | Provision | Deprovision |
+| :--- | :--- | :--- | :--- |
+| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | — |
+
+The ArgoCD connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
+
+C1 can create a new account with a random password, which is sent to a [vault](/product/admin/vaults),
+or with a password it supplies.
+
+The connector also supports credential rotation for local accounts: C1 sets either a new random
+password, which is sent to a vault, or a password it supplies. ArgoCD rejects every session and API token issued before a password
+change, so rotation also cuts off the account's existing access.
+
+## Connector actions
+
+Connector actions are custom capabilities that extend C1 automations with app-specific operations.
+
+| Automation step | Actions offered | How the target is selected |
 | :--- | :--- | :--- |
-| Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
-| Roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Account lifecycle action | `enable_user`, `disable_user` | The step's own target-account selector — either the account in context or a specific account. C1 resolves `user_id` from that account. |
+| [Perform connector action](/product/admin/automations-steps-reference#perform-connector-action) | `revoke_tokens` | Set `user_id` to the ArgoCD account name. |
 
-The ArgoCD connector supports [automatic account provisioning](/product/admin/account-provisioning).
+| Action name | Additional fields | Description |
+| :--- | :--- | :--- |
+| `disable_user` | `user_id` (string, required) | Disables an ArgoCD local account. ArgoCD rejects the account's password and API tokens while it is disabled. Reversible with `enable_user`. |
+| `enable_user` | `user_id` (string, required) | Re-enables a disabled ArgoCD local account, restoring its existing password and API tokens. |
+| `revoke_tokens` | `user_id` (string, required) | Revokes every API token issued to an ArgoCD local account. The account, its password and its enabled state are unchanged. Run it with `disable_user` when a re-enabled account must not get its old tokens back. |
 
-When a new account is created by C1, the account's password will be sent to a [vault](/product/admin/vaults).
+## Account lifecycle
 
-This connector does not support account deprovisioning. You must deprovision accounts directly in ArgoCD.
+The connector manages ArgoCD **local accounts**. ArgoCD's Account API exposes no delete, disable
+or enable endpoint, so the connector changes accounts through the Kubernetes API, using the
+permissions described in [Gather ArgoCD credentials](#gather-argocd-credentials).
+
+- **Disable / enable** (the `disable_user` and `enable_user` actions) are reversible. The account
+  keeps its password and API tokens, which ArgoCD refuses while the account is disabled and
+  accepts again once it is enabled.
+- **Revoke API tokens** (the `revoke_tokens` action) removes the account's API tokens without
+  touching the account itself.
+- **Rotate password** (credential rotation) sets a new password (random or C1-supplied) and invalidates every
+  session and API token issued before it.
+- **Delete** (account deprovisioning) is permanent. It revokes the account's API tokens, purges
+  its stored credentials, removes its role grants and direct permissions, and then removes the
+  account, so an account created later with the same name inherits none of them. If any step
+  fails, the account is not removed and the delete can be retried.
+
+Use `disable_user` to suspend access you may need to restore, and delete to remove the account
+for good.
+
+**Notes:**
+
+- The built-in `admin` account cannot be disabled, enabled, rotated, stripped of its tokens or
+  deleted. The connector also refuses to do any of these, except enable, to the account it
+  authenticates as, since it would lock itself out of ArgoCD. SSO/Dex-managed identities are not
+  local accounts, so there is nothing for the connector to manage for them.
+- Disabling a disabled account, enabling an enabled account, revoking the tokens of an account
+  that has none, or deleting an account that is already gone is reported as success. The actions
+  and rotation fail with a not-found error for an account ArgoCD does not know.
+- Account names may contain only alphanumerics, `-` and `_`. Names containing `.` are rejected,
+  since ArgoCD cannot address them as accounts.
+- Deleting an account rewrites `policy.csv` and every `policy.<x>.csv` overlay key in `argocd-rbac-cm`
+  that contains one of its lines, which removes their `#` comment lines.
+- ArgoCD policy subjects are not typed: when SSO is configured, a role grant such as
+  `g, ci-bot, role:deployer` also applies to SSO users in a group named `ci-bot`. Deleting the
+  local account `ci-bot`, or revoking that role from it, therefore also removes that role from such
+  a group. The connector cannot list SSO groups to detect this, so when SSO is configured and a
+  deletion or a role revoke removes a local account's role grants, it logs a warning listing the
+  removed lines. To avoid the overlap, give local accounts names that
+  cannot match an SSO group, as
+  [ArgoCD recommends](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#local-usersaccounts).
+- Revoking tokens and rotating another account's password need the `accounts, update` ArgoCD RBAC
+  permission for the connector's account. Deleting accounts also requires the `secrets` Kubernetes
+  permissions described below.
 
 ## Gather ArgoCD credentials
 
 Configuring the connector requires you to pass in credentials generated in ArgoCD. Gather these credentials before you move on.
 
+### Create a ServiceAccount
+
+The connector needs a ServiceAccount to authenticate with the Kubernetes API. Create a ServiceAccount in the `argocd` namespace:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: baton-argo-cd
+  namespace: argocd
+```
+
+Apply with:
+
+```bash
+kubectl apply -f serviceaccount.yaml
+```
+
 ### Create a Role with required permissions
 
-The connector needs permissions to read and modify ArgoCD ConfigMaps. Create a Role that grants access to the following ConfigMaps:
+The connector needs permissions to read and modify ArgoCD ConfigMaps, and to read and patch the
+ArgoCD Secret. Create a Role that grants access to the following objects:
 
-- `argocd-rbac-cm`: Contains RBAC policies and role grants (needs read and write access)
-- `argocd-cm`: Contains ArgoCD configuration including user accounts (needs write access for provisioning)
+- `argocd-rbac-cm` ConfigMap: Contains RBAC policies and role grants (needs read and write access)
+- `argocd-cm` ConfigMap: Contains ArgoCD configuration including user accounts (needs write access for provisioning, deprovisioning and the enable/disable actions)
+- `argocd-secret` Secret: Contains local accounts' password hashes and API token records (needs read and write access for account deletion)
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -40,6 +124,10 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["argocd-secret"]
+    verbs: ["get", "patch"]
 ```
 
 **Required Permissions Explained:**
@@ -48,6 +136,13 @@ rules:
 - `list`: List ConfigMaps in the namespace (required to discover and access the ConfigMaps)
 - `patch`: Partially update ConfigMaps (used to modify RBAC policies and user accounts)
 - `update`: Fully update ConfigMaps (used as an alternative to patch for modifying ConfigMaps)
+- `get`/`patch` on `secrets`: Read and purge a deleted account's stored credentials in `argocd-secret`. Restricted to that one Secret by name, so the connector cannot read the repository and cluster credentials that also live in the `argocd` namespace. Only needed for account deletion; omit the rule entirely if you do not use it.
+
+<Warning>
+  The `argocd-secret` permissions are new. Existing deployments must re-apply this role before
+  account deletion is used. Without them the credential-purge step fails with a `403` and the
+  delete fails, leaving the account in place until the role is re-applied and the delete retried.
+</Warning>
 
 Apply with:
 
@@ -80,6 +175,28 @@ Apply with:
 kubectl apply -f rolebinding.yaml
 ```
 
+### Define custom roles (optional)
+
+To grant a role to a user, the role must already be defined in the `argocd-rbac-cm` ConfigMap. The built-in `admin` and `readonly` roles are always available. To grant a custom role, define it in `policy.csv` first. You can then add grants manually or through the connector:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+data:
+  policy.csv: |
+    # Define custom roles first
+    p, role:developers, applications, get, default/*, allow
+    p, role:operators, applications, *, */*, allow
+
+    # Then add grants (manually or through the connector)
+    g, alice, role:developers
+```
+
+Policy lines use the format `p, role:<name>, resource, action, object, effect`. For details, see the [ArgoCD RBAC documentation](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+
 ### Gather additional credentials 
 
 To set up the connector, you'll need: 
@@ -97,9 +214,7 @@ To set up the connector, you'll need:
     <Step>
     The `kubeconfig` path or file to connect to the cluster where ArgoCD is running. 
     
-    **The connector should be deployed in the same Kubernetes cluster as ArgoCD** (such as in the `argocd` namespace). This allows the connector to automatically use the in-cluster configuration from the pod's service account. No `kubeconfig` file is needed in this case. If one is provided, it will take precedence over in-cluster. 
-
-    Find [more information on setting up an in-cluster configuration](https://github.com/conductorone/baton-argo-cd/blob/main/docs/docs-info.md#kubernetes-deployment-in-cluster-configuration) in the connector repo.
+    **The connector should be deployed in the same Kubernetes cluster as ArgoCD** (such as in the `argocd` namespace). This allows the connector to automatically use the in-cluster configuration from the pod's service account. No `kubeconfig` file is needed in this case. If one is provided, it will take precedence over in-cluster. If no `kubeconfig` is provided and in-cluster configuration isn't available, the connector falls back to the default kubeconfig at `~/.kube/config`.
     </Step>
     <Step>
     (Optional) If your ArgoCD instance uses a self-signed TLS certificate, you'll need one of the following:
@@ -109,7 +224,7 @@ To set up the connector, you'll need:
     </Step>
 </Steps>
 
-**Done.** Next, move on to the connector configuration instructions.
+**That's it!** Next, move on to the connector configuration instructions.
 
 ## Configure the ArgoCD connector
 
@@ -133,37 +248,40 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [GitHub repository](https://github.com/conductorone/baton-argo-cd): Access the source code, report issues, or contribute to the project.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-argo-cd): For stable binaries (Windows/Linux/macOS) and container images.
 
 ### Step 1: Set up a new ArgoCD connector
 
 <Steps>
     <Step>
-    In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+    In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
     </Step>
     <Step>
     Search for **Baton** and click **Add**.
     </Step>
     <Step>
-    Choose how to set up the new ArgoCD connector:
+    Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-	- Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-	- Add the connector to a managed app (select from the list of existing managed apps)
-	- Create a new managed app
+    If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
     </Step>
     <Step>
-    Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
-	If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+    Set the connector's **Name** and, optionally, a **Description**.
     </Step>
     <Step>
-    Click **Next**.
+    Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+    Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+    </Step>
+    <Step>
+    Click **Add**. The connector is created and its configuration page opens.
     </Step>
     <Step>
     In the **Settings** area of the page, click **Edit**.
     </Step>
     <Step>
     Click **Rotate** to generate a new Client ID and Secret.
-	Carefully copy and save these credentials. We'll use them in Step 2.
+
+    Carefully copy and save these credentials. We'll use them in Step 2.
     </Step>
 </Steps>
 
@@ -200,7 +318,7 @@ stringData:
   BATON_CA_CERT_PATH: <path to CA certificate file>
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -223,6 +341,7 @@ spec:
         baton: true
         baton-app: argo-cd
     spec:
+      serviceAccountName: baton-argo-cd
       containers:
       - name: baton-argo-cd
         image: public.ecr.aws/conductorone/baton-argo-cd:latest
@@ -242,12 +361,10 @@ spec:
     Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
     </Step>
     <Step>
-    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the ArgoCD connector to. ArgoCD data should be found on the **Entitlements** and **Accounts** tabs.
+    Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the ArgoCD connector to. ArgoCD data should be found on the **Entitlements** and **Accounts** tabs.
     </Step>
 </Steps>
 
-**Done.** Your ArgoCD connector is now pulling access data into C1.
+**That's it!** Your ArgoCD connector is now pulling access data into C1.
 </Tab>
 </Tabs>
-
-

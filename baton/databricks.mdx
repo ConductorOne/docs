@@ -14,64 +14,147 @@ sidebarTitle: "Databricks"
 | Groups | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Service principals | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Users | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Workspaces | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 
 The Databricks connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
+
+<Note>
+Workspace roles (such as **workspace-access** or **databricks-sql-access**) can only be granted to users, groups, and service principals that are already members of that workspace. If the request fails because the identity isn't a member, grant them membership in the workspace first, then request the role again.
+
+Revoking the workspace **member** entitlement removes the principal's entire workspace assignment. If the principal is also a workspace admin, their admin access to that workspace is removed too. This also applies to groups: revoking the workspace **member** entitlement from a group removes the group's entire workspace assignment, including admin access if the group is a workspace admin (its members lose it).
+</Note>
+
+[This connector syncs non-human identities](/product/admin/nhi) and displays them on the **Identities overview** dashboard.
+
+### Connector actions
+
+Connector actions are custom capabilities that extend C1 automations with app-specific operations.
+
+| Automation step | Actions offered | How the target is selected |
+|-----------------|-----------------|----------------------------|
+| Account lifecycle action | `enable_user`, `disable_user` | The step's own target-account selector — either the account in context or a specific account. C1 resolves `user_id` from that account. |
+
+| Action name | Additional fields | Description |
+|-------------|-------------------|-------------|
+| `enable_user` | `user_id` (string, required) | Reactivates a Databricks account user. |
+| `disable_user` | `user_id` (string, required) | Deactivates a Databricks account user. |
+
+<Note>
+These actions act on the account-level user, so disabling a user blocks them in the Databricks account and in every workspace. Only the user's active status changes: their permissions and memberships are kept, so enabling the user restores the same access. Running an action on a user who is already in the target state succeeds. Account provisioning doesn't reactivate an inactive user; run `enable_user` instead.
+</Note>
+
+## Authentication methods
+
+The connector authenticates as an account-level service principal, named by its client ID. It proves it is that service principal in one of three ways:
+
+- **OAuth client secret** (default): the service principal's client ID and secret.
+- **Workload identity federation**: the connector presents an externally issued JWT that identifies the workload, such as a SPIFFE JWT-SVID or a Kubernetes projected service account token, and Databricks exchanges it for a short-lived token. No long-lived secret is stored, and the Databricks administrator controls access through a service principal federation policy. This fits a deployment where the platform running the connector already issues it a workload identity token.
+- **Workload identity federation (C1-hosted)**: C1 signs a short-lived JWT for this connector, and Databricks exchanges it for a short-lived token. No credential is stored, and the hosted runtime selects this method.
+
+The authentication method selects the credential. There is no personal access token (PAT), workspace token, or username and password option.
+
+<Warning>
+The token file method is for a connector you run yourself, on the command line or in service mode. Select it with `--auth-method workload-identity-file`. A C1-hosted connector uses workload identity too, but C1 issues the JWT and the runtime selects the method.
+</Warning>
+
+### Optional: faster updates between syncs
+
+By default, the Databricks connector picks up access changes on its regular sync schedule. You can optionally turn on incremental sync, which checks Databricks' activity log between full syncs so that changes like new group members, new service principals, and admin role changes on service principals show up in C1 sooner. Full syncs still run as usual and remain the source of truth. Removed group memberships are picked up incrementally too, but deleted users, groups, and service principals are only reflected after the next full sync.
+
+Role assignments that Databricks stores in access-control rule sets are also only reflected after the next full sync. These are group roles such as group manager, service principal roles, and the account `marketplace.admin` role.
+
+Incremental sync is turned on by providing the ID of a Databricks SQL warehouse (the **SQL Warehouse ID** setting, `BATON_SQL_WAREHOUSE_ID`) and turned off by leaving it empty — there is no separate on/off switch. Ask your connector operator or C1 support contact to enable it for you.
+
+#### Incremental sync requirements
+
+Your Databricks account must meet all of the following:
+
+- **Unity Catalog.** The SQL warehouse must be in a workspace enabled for Unity Catalog, and the metastore must be on Unity Catalog Privilege Model Version 1.0. Databricks enables most workspaces created after November 2023 for Unity Catalog automatically.
+- **System tables.** The connector reads Databricks' audit log system table, `system.access.audit`. Databricks currently offers this table as a Public Preview.
+- **A SQL warehouse, preferably serverless.** You don't need to create a new one: Databricks creates a **Starter Warehouse** in each workspace automatically, and any SQL warehouse works. See the recommendation below about the warehouse type.
+- **Permissions for the connector's service principal**, in addition to the **Account admin** role it already needs:
+  - `USE CATALOG` on the `system` catalog
+  - `USE SCHEMA` and `SELECT` on the `system.access` schema
+  - **Can use** on the SQL warehouse
+
+<Note>
+**We recommend a serverless SQL warehouse.** It starts in seconds, while a pro or classic warehouse can take several minutes to start. The connector waits up to about 6 minutes for the warehouse to start and each query to finish, so a slower start can delay updates until the next one. Serverless SQL warehouses require the Premium plan or above.
+</Note>
+
+<Warning>
+**Incremental sync covers one cloud region.** Databricks keeps workspace activity in the audit log of the region where each workspace is deployed. The connector only receives incremental updates for workspaces in the same region as the SQL warehouse. Workspaces in other regions are still updated by full syncs.
+</Warning>
+
+#### Set up incremental sync
+
+<Warning>
+A Databricks user with the **Account admin** role, and the **Metastore admin** role or the right to grant access to the `system` catalog, must perform this task.
+</Warning>
+
+<Steps>
+  <Step>
+  Choose a SQL warehouse in a Unity Catalog-enabled workspace, in the same region as the workspaces you want to update incrementally. In that workspace, go to **SQL Warehouses**, open the warehouse, and copy its ID. Check its type: if it isn't **Serverless**, switch it to serverless if your plan allows it (see the recommendation above).
+  </Step>
+  <Step>
+  On the **SQL Warehouses** page, click the kebab menu (three-dot icon) next to the warehouse, click **Permissions**, and give the connector's service principal the **Can use** permission.
+  </Step>
+  <Step>
+  In the same workspace, run the following in the SQL editor, replacing `<application-id>` with the service principal's application (client) ID:
+
+  ```sql
+  GRANT USE CATALOG ON CATALOG system TO `<application-id>`;
+  GRANT USE SCHEMA, SELECT ON SCHEMA system.access TO `<application-id>`;
+  ```
+  </Step>
+  <Step>
+  Enter the warehouse ID in the connector's **SQL Warehouse ID** setting (`BATON_SQL_WAREHOUSE_ID`).
+  </Step>
+</Steps>
+
+The SQL warehouse can live in any workspace in that region that is not listed in **Exclude Workspaces**, including a workspace outside **Workspaces** — the connector finds it automatically. **Workspaces** and **Exclude Workspaces** also limit which workspaces incremental sync updates, as they do for full syncs. Changes reach C1 roughly four hours after they happen: Databricks delivers audit log entries with a delay, so the connector waits before reading them.
+
+<Note>
+The incremental sync setup isn't checked when the connector starts, so a problem with it never blocks full syncs or provisioning. If something is missing, such as a permission or a warehouse that can't be found, every incremental update fails and the connector logs an error that names the cause until you fix it.
+</Note>
 
 ## Gather Databricks credentials
 
 Configuring the connector requires you to pass in credentials generated in Databricks. Gather these credentials before you move on.
 
 <Warning>
-A user with the **Account admin** role in each Databricks workspace you want to sync must perform this task.
+A user with the **Account admin** role in your Databricks account must perform this task. Account admin is an account-level role, managed in the Databricks account console.
 </Warning>
 
 ### Look up your Databricks account ID
 
 <Steps>
   <Step>
-  Ensure that your Databricks user account has the **Account admin** role and is assigned to each Databricks workspace you want to sync to C1.
+  Log in to the Databricks account console with a user that has the **Account admin** role.
   </Step>
   <Step>
   In the Databricks account console, open the menu that appears next to your username in the upper right corner.
   </Step>
   <Step>
-  Carefully and copy and save account ID.
+  Carefully copy and save the account ID.
   </Step>
 </Steps>
 
 ### Generate Databricks credentials
 
-You have three authentication choices when setting up the Databricks connector:
+The Databricks connector authenticates as a service principal, which syncs info from all Databricks workspaces that service principal can access.
 
-- **OAuth** (syncs info from all Databricks workspaces)
-
-  <Steps>
-    <Step>
-    Follow the [Databricks OAuth authentication documentation](https://docs.databricks.com/en/dev-tools/auth/oauth-m2m.html) to create a service principal and create an OAuth secret.
-    </Step>
-    <Step>
-    Carefully copy and save the OAuth client ID and secret.
-    </Step>
-  </Steps>
-
-- **Personal access token** (syncs info from a single Databricks workspace)
-
-  <Steps>
-    <Step>
-    In Databricks, navigate to **Settings** > **Developer** > **Access tokens** and click **Manage**.
-    </Step>
-    <Step>
-    Click **Generate new token** and create a new token.
-    </Step>
-    <Step>
-    Carefully copy and save the token.
-    </Step>
-  </Steps>
-
-- **Username and password** (syncs info from all Databricks workspaces)
-
-  You do not need to generate any additional credentials to use this method.
+<Steps>
+  <Step>
+  Follow the [Databricks OAuth authentication documentation](https://docs.databricks.com/en/dev-tools/auth/oauth-m2m.html) to create a service principal and create an OAuth secret.
+  </Step>
+  <Step>
+  Carefully copy and save the OAuth client ID and secret.
+  </Step>
+  <Step>
+  Give the service principal the **Account admin** role: in the account console, go to **User management** > **Service principals**, click the service principal, and on the **Roles** tab select **Account admin**. Databricks requires this role for any service principal that calls account-level APIs, and the connector fails validation without it.
+  </Step>
+</Steps>
 
 **Done.** Here's the set of credentials you'll need when setting up the connector:
 
@@ -79,17 +162,33 @@ You have three authentication choices when setting up the Databricks connector:
 - OAuth client ID
 - OAuth client secret
 
-OR
+### Use workload identity federation instead of a secret
 
-- Account ID
-- Personal access token
-- Workspace ID for the Databricks workspace you're syncing
+You can skip the OAuth secret and have the connector present an externally issued JWT instead. The connector must be able to read that JWT where it runs, so this suits a deployment whose platform injects a workload identity token.
 
-OR
+<Steps>
+  <Step>
+  Create the service principal as described above, but do not generate an OAuth secret.
+  </Step>
+  <Step>
+  Follow the [Databricks OAuth token federation documentation](https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation-exchange) to add a service principal federation policy that trusts the issuer, subject and audience of the JWT your workload receives.
+  </Step>
+  <Step>
+  Make the JWT available to the connector, ideally as a file that your platform rotates.
+  </Step>
+</Steps>
 
-- Account ID
-- Username
-- Password
+**Done.** In this case the credentials are the account ID, the OAuth client ID, and the JWT, in place of the OAuth client secret.
+
+#### C1-hosted connectors
+
+A C1-hosted connector needs no JWT from you. C1 signs one for the connector, valid for 10 minutes, and your tenant needs the `WORKLOAD_IDENTITY_OIDC_ISSUER` feature flag. Add a federation policy to the service principal with these values:
+
+| Policy value | Value |
+| --- | --- |
+| Issuer | `<tenant endpoint>/auth/v1/workload-identity`. C1 publishes its keys at `<tenant endpoint>/auth/v1/workload-identity/.well-known/openid-configuration`, so Databricks can discover them. |
+| Audience | The service principal's OAuth client ID. |
+| Subject | `c1:tenant/<tenant id>/app/<app id>/connector/<connector id>`. Use it to limit the policy to one connector. |
 
 Next, move on to the instructions for your chosen setup method.
 
@@ -109,36 +208,35 @@ To complete this task, you'll need:
 
 <Steps>
   <Step>
-  In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+  In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
   </Step>
   <Step>
   Search for **Databricks** and click **Add**.
   </Step>
   <Step>
-  Choose how to set up the new Databricks connector:
-    - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-    - Add the connector to a managed app (select from the list of existing managed apps)
-    - Create a new managed app
-  </Step>
-  <Step>
-  Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
+  Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-  If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+  If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
   </Step>
   <Step>
-  Click **Next**.
+  Set the connector's **Name** and, optionally, a **Description**.
+  </Step>
+  <Step>
+  Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+  Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+  </Step>
+  <Step>
+  Click **Add**. The connector is created and its configuration page opens.
   </Step>
   <Step>
   Find the **Settings** area of the page and click **Edit**.
   </Step>
   <Step>
-  Select whether you're authenticating with **OAuth**, a **Personal access token**, or your **Username and password**.
-  </Step>
-  <Step>
   Paste the account ID you looked up in Step 1 into the **Account ID** field.
   </Step>
   <Step>
-  Enter the required OAuth, token, or username and password credentials into the other two fields.
+  Enter your OAuth client ID and client secret into the **OAuth2 Client ID** and **OAuth2 Client Secret** fields.
   </Step>
   <Step>
   **Google Cloud Platform and Azure Databricks customers only:** Enter your Databricks account hostname and hostname in the relevant fields.
@@ -164,32 +262,33 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 
 ### Resources
 
-* [Official download center](https://dist.conductorone.com/ConductorOne/baton-databricks): For stable binaries (Windows/Linux/macOS) and container images.
+* [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-databricks): For stable binaries (Windows/Linux/macOS) and container images.
 
-* [GitHub repository](https://github.com/conductorone/baton-databricks): Access the source code, report issues, or contribute to the project.
 
 ### Step 1: Set up a new Databricks connector
 
 <Steps>
   <Step>
-  In C1, navigate to **Integrations** > **Connectors** > **Add connector**.
+  In C1, navigate to **Apps** > **Connectors** and click **Browse connectors**.
   </Step>
   <Step>
   Search for **Baton** and click **Add**.
   </Step>
   <Step>
-  Choose how to set up the new Databricks connector:
-    - Add the connector to a currently unmanaged app (select from the list of apps that were discovered in your identity, SSO, or federation provider that aren't yet managed with C1)
-    - Add the connector to a managed app (select from the list of existing managed apps)
-    - Create a new managed app
-  </Step>
-  <Step>
-  Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
+  Choose where to add the connector: **Create a new app**, or **Add to an existing app** (then select the app).
 
-  If you choose someone else, C1 will notify the new connector owner by email that their help is needed to complete the setup process.
+  If you're creating a new app, choose whether to link it to an application discovered from your identity provider: select **Yes** and pick the IdP application, or **No** to continue with just the connector.
   </Step>
   <Step>
-  Click **Next**.
+  Set the connector's **Name** and, optionally, a **Description**.
+  </Step>
+  <Step>
+  Click the pencil icon next to **Owners** to choose who can configure and manage this connector.
+
+  Make sure any user who you select as a connector owner has either the Connector Admin or Super Admin user role in C1, as this is required to manage the connector.
+  </Step>
+  <Step>
+  Click **Add**. The connector is created and its configuration page opens.
   </Step>
   <Step>
   In the **Settings** area of the page, click **Edit**.
@@ -219,26 +318,52 @@ stringData:
   BATON_CLIENT_ID: <C1 client ID>
   BATON_CLIENT_SECRET: <C1 client secret>
   
-  # Databricks credentials, option 1
+  # Databricks account ID (required)
   BATON_ACCOUNT_ID: <Databricks account ID>
+
+  # Databricks credentials: OAuth
   BATON_DATABRICKS_CLIENT_ID: <OAuth client ID>
   BATON_DATABRICKS_CLIENT_SECRET: <OAuth client secret>
 
-  # Databricks credentials, option 2
-  BATON_ACCOUNT_ID: <Databricks account ID>
-  BATON_WORKSPACE_TOKENS: <Personal access token>
-  BATON_WORKSPACES: <Workspace ID for the Databricks workspace you're syncing>
+  # Alternative to BATON_DATABRICKS_CLIENT_SECRET: workload identity federation.
+  # Both variables below are required together. Without BATON_AUTH_METHOD the
+  # connector validates against the client secret method and fails on the
+  # missing secret.
+  # Point the file at a projected service account token, or any other externally
+  # issued JWT your federation policy trusts. It is read again on every token
+  # refresh, so a rotated token needs no restart.
+  # Nothing creates this file for you: uncomment the matching volume and
+  # volumeMount in the Deployment below, or mount the JWT there yourself.
+  # BATON_AUTH_METHOD: workload-identity-file
+  # BATON_DATABRICKS_OIDC_TOKEN_FILE: /var/run/secrets/databricks/token
 
-  # Databricks credentials, option 3
-  BATON_ACCOUNT_ID: <Databricks account ID>
-  BATON_USERNAME: <Username for the Databricks account>
-  BATON_PASSWORD: <Password for the Databricks account>
+  # Optional: limit the sync to specific workspaces
+  # (workspace name, deployment name, or numeric ID).
+  # Mutually exclusive with BATON_DATABRICKS_EXCLUDE_WORKSPACES — set one or the other, never both.
+  # BATON_WORKSPACES: <workspace-a,workspace-b>
+
+  # Optional: exclude specific workspaces from the sync
+  # (workspace name, deployment name, or numeric ID).
+  # Mutually exclusive with BATON_WORKSPACES — set one or the other, never both.
+  # BATON_DATABRICKS_EXCLUDE_WORKSPACES: <workspace-a,workspace-b>
+
+  # Optional: setting this enables incremental sync; leave it unset to disable it.
+  # ID of the SQL warehouse used to query the system.access.audit log between full syncs.
+  # BATON_SQL_WAREHOUSE_ID: <SQL warehouse ID>
 
   # Optional: include if you want C1 to provision access using this connector
   BATON_PROVISIONING: true
 ```
 
-See the connector's README or run `--help` to see all available configuration flags and environment variables.
+<Warning>
+**`BATON_WORKSPACES` and `BATON_DATABRICKS_EXCLUDE_WORKSPACES` cannot both be set.** They are mutually exclusive, and a config carrying both is rejected at startup before any API call. Choose one.
+</Warning>
+
+<Note>
+Both credential options require a reachable account API. If the account API check fails at startup, the connector fails validation instead of falling back to a workspace-only sync, even when `BATON_WORKSPACES` is set.
+</Note>
+
+Run `--help` to see all available configuration flags and environment variables.
 
 #### Deployment configuration
 
@@ -271,6 +396,21 @@ spec:
         envFrom:
         - secretRef:
             name: baton-databricks-secrets
+        # Only for BATON_DATABRICKS_OIDC_TOKEN_FILE: mount the JWT at the path the
+        # secret points to. Leave this out when you use the client secret.
+        # volumeMounts:
+        # - name: databricks-oidc-token
+        #   mountPath: /var/run/secrets/databricks
+        #   readOnly: true
+      # volumes:
+      # - name: databricks-oidc-token
+      #   projected:
+      #     sources:
+      #     - serviceAccountToken:
+      #         path: token
+      #         # Must match the audience of the Databricks federation policy.
+      #         audience: <federation policy audience>
+      #         expirationSeconds: 3600
 ```
 
 ### Step 3: Deploy the connector
@@ -280,7 +420,7 @@ spec:
   Create a namespace in which to run C1 connectors (if desired), then apply the secret config and deployment config files.
   </Step>
   <Step>
-  Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Managed apps** tab, locate and click the name of the application you added the Databricks connector to. Databricks data should be found on the **Entitlements** and **Accounts** tabs.
+  Check that the connector data uploaded correctly. In C1, click **Apps**. On the **Applications** tab, locate and click the name of the application you added the Databricks connector to. Databricks data should be found on the **Entitlements** and **Accounts** tabs.
   </Step>
 </Steps>
 
@@ -288,5 +428,3 @@ spec:
 
 </Tab>
 </Tabs>
-
-
