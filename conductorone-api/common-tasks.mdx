@@ -8,13 +8,15 @@ The [Endpoints reference](/api-reference) documents every C1 API endpoint indivi
 
 For single-endpoint tasks (creating an object, fetching a record by ID, and so on), go directly to the [Endpoints reference](/api-reference) — most single calls are self-explanatory there.
 
+The examples use `${PLACEHOLDER}` values, such as `${TENANT}` and `${ACCESS_TOKEN}`. Replace each one with your own value. In request bodies, replace the placeholder in the JSON itself, because shell variables aren't expanded inside single quotes.
+
 ## Add an entitlement to an access profile
 
 An access profile is a named bundle of requestable entitlements — in the API, this is a **request catalog**. To add an entitlement to one, you need the catalog's ID first.
 
 <Steps>
 <Step title="Find the catalog ID for the access profile">
-List or search request catalogs to find the `catalog_id` matching the access profile's display name.
+List request catalogs and find the one whose `requestCatalog.displayName` matches the access profile's name. The list endpoint doesn't filter by name, so if you have many catalogs, follow `nextPageToken` until you find it. The matching catalog's `requestCatalog.id` is the `catalog_id` for the next step.
 
 ```bash curl
 curl -X GET "https://${TENANT}/api/v1/catalogs" \
@@ -72,8 +74,15 @@ A closed task isn't necessarily a successfully provisioned one — it can also b
 ## Set an entitlement's risk level
 
 <Steps>
-<Step title="Create the risk level value, if it doesn't already exist">
-Risk levels are a shared, tenant-wide list of values — check whether the one you want already exists before creating a duplicate.
+<Step title="Find or create the risk level value">
+Risk levels are a shared, tenant-wide list of values. List them first and check whether the one you want already exists.
+
+```bash curl
+curl -X GET "https://${TENANT}/api/v1/attributes/risk_levels" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}"
+```
+
+Each item in `list` has an `id` and a `value` (such as `High`). If yours is there, save its `id` and skip to the next step. Otherwise, create it:
 
 ```bash curl
 curl -X POST "https://${TENANT}/api/v1/attributes/risk_levels" \
@@ -82,7 +91,7 @@ curl -X POST "https://${TENANT}/api/v1/attributes/risk_levels" \
   -d '{ "value": "High" }'
 ```
 
-The response includes the new value's `id` — save it for the next step.
+The new value is returned under `value`, so its ID is at `value.id`. Save it for the next step.
 </Step>
 <Step title="Apply the risk level to the entitlement">
 Risk level is a field on the entitlement itself (`riskLevelValueId`), so it's set through the same entitlement update call used for any other entitlement field. Scope the update to just that field with `updateMask`.
