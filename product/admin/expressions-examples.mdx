@@ -67,12 +67,12 @@ subject.email.endsWith('@company.com') && account.app_user_type == AppUserType.S
 
 ```go
 // Route to manager
-// DANGER: Fails if subject.manager is empty - see safe patterns below
-c1.directory.users.v1.FindByEmail(subject.manager)
+// DANGER: Fails if manager_id is empty - see safe patterns below
+c1.directory.users.v1.GetByID(subject.manager_id)
 
 // Route to manager's manager (skip-level)
-// DANGER: Returns [] if user has no manager - step silently skipped
-c1.directory.users.v1.GetManagers(c1.directory.users.v1.FindByEmail(subject.manager))
+// DANGER: Returns [] if user has no manager - the step needs a fallback
+c1.directory.users.v1.GetManagers(c1.directory.users.v1.GetByID(subject.manager_id))
 
 // Route to user's manager AND skip-level manager
 // DANGER: Fails if manager_id is empty
@@ -80,17 +80,17 @@ c1.directory.users.v1.GetManagers(c1.directory.users.v1.FindByEmail(subject.mana
 ```
 
 <Warning>
-**Manager lookups can return empty results.** When `GetManagers` returns `[]` in an approver expression, the approval step is silently skipped. Always add fallback approvers - see [Approver selection patterns](#approver-selection-patterns) below.
+**Manager lookups can return empty results.** When `GetManagers` returns `[]` in an approver expression, C1 assigns the step to the configured fallback, or, if none is set, to Super Administrators (for certification steps, to the campaign owners first). The audit log records the reassignment. Always add fallback approvers — see [Approver selection patterns](#approver-selection-patterns) below.
 </Warning>
 
 ### Access conflict detection
 
 ```go
 // Check for any access conflicts
-task.analysis.hasConflictViolations
+task.analysis.has_conflict_violations
 
 // Check for specific access conflict
-"conflict123" in task.analysis.conflictViolations
+"conflict123" in task.analysis.conflict_violations
 ```
 
 ### Risk-based access control
@@ -108,7 +108,7 @@ entitlement.risk_level_value_id == "high" || entitlement.risk_level_value_id == 
 
 ### Route requests by compliance framework
 
-Use `entitlement.complianceFrameworks` to send requests for in-scope entitlements to a dedicated approval step. The list contains the names of the compliance frameworks tagged on the entitlement, including custom frameworks. Names are case-sensitive.
+Use `entitlement.compliance_frameworks` to send requests for in-scope entitlements to a dedicated approval step. The list contains the names of the compliance frameworks tagged on the entitlement, including custom frameworks. Names are case-sensitive.
 
 To route SOX-tagged requests to a compliance review:
 
@@ -116,15 +116,15 @@ To route SOX-tagged requests to a compliance review:
 2. Set the rule condition to:
 
    ```go
-   "SOX" in entitlement.complianceFrameworks
+   "SOX" in entitlement.compliance_frameworks
    ```
 
-3. Under **Then perform this action:**, add an **Assign for review** step, and select the group that reviews SOX-scoped access.
+3. Under **Then perform this action:**, choose **Send for approval**, set the reviewer to **Members of a group**, and select the group that reviews SOX-scoped access.
 
 To match more than one framework, combine checks:
 
 ```go
-"SOX" in entitlement.complianceFrameworks || "PCI" in entitlement.complianceFrameworks
+"SOX" in entitlement.compliance_frameworks || "PCI" in entitlement.compliance_frameworks
 ```
 
 ### Route requests by app annotation
@@ -142,13 +142,13 @@ You can use the same expression in policy approver expressions, entitlement conf
 
 ```go
 // Permanent access
-task.isGrantPermanent == true
+task.is_grant_permanent == true
 
 // Temporary access (more than 2 hours)
-task.isGrantPermanent == false && task.grantDuration > duration("2h")
+task.is_grant_permanent == false && task.grant_duration > duration("2h")
 
 // Short-term access (less than 1 day)
-task.grantDuration < duration("24h")
+task.grant_duration < duration("24h")
 ```
 
 ### Task origin routing
@@ -176,7 +176,7 @@ has(subject.attributes.securityClearance)
 
 // Conditional logic based on custom attribute
 // SAFE: Uses has() to check existence before accessing
-has(subject.attributes.director) ? subject.attributes.director == "boss@company.com" : subject.manager == "manager@company.com"
+has(subject.attributes.director) ? subject.attributes.director == "boss@company.com" : c1.directory.users.v1.GetManagers(subject).exists(m, m.email == "manager@company.com")
 ```
 
 ### Operators 
@@ -215,7 +215,7 @@ c1.user.v1.HasEntitlement(subject, "app123", "entitlement456")
 
 **Ternary operators:**
 ```go
-subject.department == "IT" ? subject : c1.directory.users.v1.FindByEmail(subject.manager)
+subject.department == "IT" ? subject : c1.directory.users.v1.GetByID(subject.manager_id)
 ```
 
 ### Advanced examples
@@ -224,23 +224,23 @@ subject.department == "IT" ? subject : c1.directory.users.v1.FindByEmail(subject
 ```go
 has(subject.attributes.director) ? 
   subject.attributes.director == "boss@company.com" : 
-  subject.manager == "manager@company.com"
+  c1.directory.users.v1.GetManagers(subject).exists(m, m.email == "manager@company.com")
 ```
 
 **Access conflict detection:**
 ```go
-task.analysis.hasConflictViolations
-"conflict123" in task.analysis.conflictViolations
+task.analysis.has_conflict_violations
+"conflict123" in task.analysis.conflict_violations
 ```
 
 **Time-based access:**
 ```go
-task.isGrantPermanent == false && task.grantDuration > duration("2h")
+task.is_grant_permanent == false && task.grant_duration > duration("2h")
 ```
 
 **Access profile enrollment:**
 ```go
-c1.user.v1.AutomaticallyGrantedFromEnrollment(subject, entitlement.appId, entitlement.id)
+c1.user.v1.AutomaticallyGrantedFromEnrollment(subject, entitlement.app_id, entitlement.id)
 ```
 
 ### Expressions that return users
@@ -248,22 +248,22 @@ c1.user.v1.AutomaticallyGrantedFromEnrollment(subject, entitlement.appId, entitl
 **Simple user returns:**
 ```go
 subject  // Self-approval - always valid
-c1.directory.users.v1.FindByEmail(subject.manager)  // DANGER: Fails if manager field is empty
+c1.directory.users.v1.GetByID(subject.manager_id)  // DANGER: Fails if manager_id is empty
 ```
 
 **Conditional user routing:**
 ```go
-// DANGER: FindByEmail branch fails if subject.manager is empty
-subject.department == "IT" ? subject : c1.directory.users.v1.FindByEmail(subject.manager)
+// DANGER: GetByID branch fails if subject.manager_id is empty
+subject.department == "IT" ? subject : c1.directory.users.v1.GetByID(subject.manager_id)
 ```
 
 **Complex nested routing:**
 ```go
 // SAFE: Uses has() for optional field, hardcoded IDs as fallbacks
 has(subject.profile.propThatOnlyExistsSometimes) ?
-  subject.profile.propThatOnlyExistsSometimes == "Value That Happens" ?
+  (subject.profile.propThatOnlyExistsSometimes == "Value That Happens" ?
     c1.directory.users.v1.FindByEmail("some.email@company.com") :
-    c1.directory.users.v1.GetByID("user123") :
+    c1.directory.users.v1.GetByID("user123")) :
   c1.directory.users.v1.GetByID("fallback123")
 ```
 
@@ -289,10 +289,10 @@ These examples are based on actual customer requests and common use cases. Use t
 
 ```go
 // Route any request with access conflicts to security team
-task.analysis.hasConflictViolations
+task.analysis.has_conflict_violations
 
 // Route specific access conflicts to security team
-"conflict123" in task.analysis.conflictViolations
+"conflict123" in task.analysis.conflict_violations
 ```
 
 #### Route access requests based on where they were created
@@ -342,7 +342,7 @@ task.origin != TaskOrigin.WEBAPP
 
 ```go
 // Route to manager's manager (skip-level review)
-c1.directory.users.v1.GetManagers(c1.directory.users.v1.FindByEmail(subject.manager))
+c1.directory.users.v1.GetManagers(c1.directory.users.v1.GetByID(subject.manager_id))
 ```
 
 ### Automation and efficiency
@@ -409,10 +409,10 @@ subject.department == "Engineering"
 
 ```go
 // Route permanent access to manager for review
-task.isGrantPermanent == true
+task.is_grant_permanent == true
 
 // Auto-approve temporary access over 2 hours
-task.isGrantPermanent == false && task.grantDuration > duration("2h")
+task.is_grant_permanent == false && task.grant_duration > duration("2h")
 ```
 
 ### Advanced user assignment
@@ -432,7 +432,7 @@ task.isGrantPermanent == false && task.grantDuration > duration("2h")
 c1.directory.apps.v1.GetEntitlementMembers("app-id", "entitlement-id")
 
 // Assign to users with the same entitlement being requested
-c1.directory.apps.v1.GetEntitlementMembers(entitlement.appId, entitlement.id)
+c1.directory.apps.v1.GetEntitlementMembers(entitlement.app_id, entitlement.id)
 ```
 
 ### System account management
@@ -480,7 +480,7 @@ c1.user.v1.GetAppUserStatus(subject, "app-id") != "USER_STATUS_DISABLED"
 
 ```cel
 // Set Directory Status based on account status in a source app
-c1.user.v1.GetAppUserStatus(subject, "app-id") == "USER_STATUS_ENABLED" ? [UserStatus.USER_STATUS_ENABLED] : [UserStatus.USER_STATUS_DISABLED]
+c1.user.v1.GetAppUserStatus(subject, "app-id") == "USER_STATUS_ENABLED" ? [UserStatus.ENABLED] : [UserStatus.DISABLED]
 ```
 
 <Note>
@@ -604,14 +604,14 @@ time.try_parse(subject.profile.hire_date, TimeFormat.DATE, now()) <= now()
 
 ## Approver selection patterns
 
-These patterns are for **policy step approvers** - expressions that return one or more users. The critical rule: always include fallback approvers to prevent steps from being silently skipped.
+These patterns are for **policy step approvers** — expressions that return one or more users. The critical rule: always include fallback approvers so a step doesn't fall back to Super Administrators.
 
 ### Why fallbacks matter
 
-When an approver expression returns an empty list `[]`, the approval step is **silently skipped** rather than failing. This can inadvertently auto-approve requests that should have been reviewed.
+When an approver expression returns an empty list `[]`, C1 doesn't skip the step. It assigns the step to the configured fallback, or, if none is set, to Super Administrators (for certification steps, to the campaign owners first), and records the reassignment in the audit log. Without a fallback, approvals land on administrators instead of the people you intended.
 
 ```go
-// DANGER: Returns [] if user has no manager - step skipped entirely
+// DANGER: Returns [] if user has no manager - no approver is identified
 c1.directory.users.v1.GetManagers(subject)
 
 // SAFE: Falls back to app owners if no manager
@@ -649,8 +649,8 @@ size(c1.directory.users.v1.GetManagers(subject)) > 0
 
 ```go
 // Route to users who have this entitlement, fall back to app owners
-size(c1.directory.apps.v1.GetEntitlementMembers(entitlement.appId, entitlement.id)) > 0
-  ? c1.directory.apps.v1.GetEntitlementMembers(entitlement.appId, entitlement.id)
+size(c1.directory.apps.v1.GetEntitlementMembers(entitlement.app_id, entitlement.id)) > 0
+  ? c1.directory.apps.v1.GetEntitlementMembers(entitlement.app_id, entitlement.id)
   : appOwners
 ```
 
@@ -665,8 +665,8 @@ size(c1.directory.apps.v1.GetEntitlementOwners(entitlement)) > 0
   : appOwners
 
 // Pass app ID and entitlement ID explicitly instead
-size(c1.directory.apps.v1.GetEntitlementOwners(entitlement.appId, entitlement.id)) > 0
-  ? c1.directory.apps.v1.GetEntitlementOwners(entitlement.appId, entitlement.id)
+size(c1.directory.apps.v1.GetEntitlementOwners(entitlement.app_id, entitlement.id)) > 0
+  ? c1.directory.apps.v1.GetEntitlementOwners(entitlement.app_id, entitlement.id)
   : appOwners
 
 // Route to entitlement owners who don't already hold a specific entitlement

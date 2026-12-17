@@ -21,7 +21,7 @@ For reference details, see the [triggers reference](/product/admin/automations-t
 | Component | Configuration |
 |---|---|
 | Trigger | User Created |
-| Condition | `subject.employmentType == "FULL_TIME" && subject.status == "ENABLED"` |
+| Condition | `subject.employment_type == "Full-Time" && subject.status == UserStatus.ENABLED` |
 | Step 1 | Grant Entitlements -- baseline apps |
 | Step 2 | Create Account -- department-specific tool |
 | Step 3 | Send Slack Message -- notify #new-hires channel |
@@ -33,9 +33,9 @@ For reference details, see the [triggers reference](/product/admin/automations-t
 
 2. Add a trigger condition to scope to full-time employees:
 ```go
-subject.employmentType == "FULL_TIME" && subject.status == "ENABLED"
+subject.employment_type == "Full-Time" && subject.status == UserStatus.ENABLED
 ```
-   This prevents the automation from firing for contractors, service accounts, or users created in a disabled state.
+   Employment type is free text from your directory, so match the spelling your users have. This prevents the automation from firing for contractors, service accounts, or users created in a disabled state.
 
 3. Add a **Grant Entitlements** step. Select the entitlements every new employee should receive (for example, email, Slack, HRIS). Set the target user to the trigger's subject user.
 
@@ -43,10 +43,10 @@ subject.employmentType == "FULL_TIME" && subject.status == "ENABLED"
 
 5. Add a **Send Slack Message** step. Set the channel to `#new-hires` and the message to:
 ```
-Welcome {{ ctx.trigger.user.display_name }} to the {{ ctx.trigger.user.department }} team! Their manager is {{ ctx.trigger.user.profile.manager_name }}.
+Welcome {{ ctx.trigger.newUser.displayName }} to the {{ ctx.trigger.newUser.department }} team!
 ```
 
-6. Add a **Send Email** step. Set the recipient to `{{ ctx.trigger.user.email }}`, the subject to `Welcome to the team`, and include links to IT self-service and onboarding resources in the body.
+6. Add a **Send Email** step. Set the recipient to `{{ ctx.trigger.newUser.email }}`, the subject to `Welcome to the team`, and include links to IT self-service and onboarding resources in the body.
 
 ### Why these choices
 
@@ -68,8 +68,8 @@ Create a copy of this automation with an **On Demand** trigger. Run it manually,
 
 | Component | Configuration |
 |---|---|
-| Trigger | User Updated (attribute: status) |
-| Condition | `ctx.trigger.oldUser.status == "ENABLED" && ctx.trigger.newUser.status == "DISABLED"` |
+| Trigger | User Updated (attribute: directoryStatus) |
+| Condition | `ctx.trigger.oldUser.directory_status == UserStatus.ENABLED && ctx.trigger.newUser.directory_status == UserStatus.DISABLED` |
 | Step 1 | Revoke Entitlements -- all except compliance-required access |
 | Step 2 | Modify User Status -- set to Disabled |
 | Step 3 | Create Campaign -- review any remaining access |
@@ -77,13 +77,15 @@ Create a copy of this automation with an **On Demand** trigger. Run it manually,
 
 ### Setup
 
-1. Create a new automation and select the **User Updated** trigger. Set the monitored attribute to **status**.
+1. Create a new automation and select the **User Updated** trigger. Set the monitored attribute to **directoryStatus**.
 
 2. Add a trigger condition that detects the transition from enabled to disabled:
 ```go
-ctx.trigger.oldUser.status == "ENABLED" && ctx.trigger.newUser.status == "DISABLED"
+ctx.trigger.oldUser.directory_status == UserStatus.ENABLED && ctx.trigger.newUser.directory_status == UserStatus.DISABLED
 ```
-   This is important: checking only `newUser.status == "DISABLED"` would also fire if other attributes change on an already-disabled user. Using both oldUser and newUser ensures you only catch the actual status transition.
+   `directory_status` is an enum, so compare it with `UserStatus.ENABLED` and `UserStatus.DISABLED`, not with strings. C1 rejects a condition that compares it with a string when you publish the automation.
+
+   This is important: checking only `newUser.directory_status == UserStatus.DISABLED` would also fire if other attributes change on an already-disabled user. Using both oldUser and newUser ensures you only catch the actual status transition.
 
 3. Add a **Revoke Entitlements** step. Set it to revoke all entitlements for the subject user. Use the **Entitlements to exclude** field to preserve any compliance-required archival access (for example, email archive, document retention).
 
@@ -93,9 +95,9 @@ ctx.trigger.oldUser.status == "ENABLED" && ctx.trigger.newUser.status == "DISABL
 
 6. Add a **Send Email** step. Set the recipient to your security team distribution list. Use template syntax in the body:
 ```
-{{ ctx.trigger.newUser.display_name }} ({{ ctx.trigger.newUser.email }}) has been disabled.
+{{ ctx.trigger.newUser.displayName }} ({{ ctx.trigger.newUser.email }}) has been disabled.
 Department: {{ ctx.trigger.newUser.department }}
-Manager: {{ ctx.trigger.newUser.profile.manager_name }}
+Manager: {{ has(ctx.trigger.newUser.profile.manager_name) ? ctx.trigger.newUser.profile.manager_name : "none on record" }}
 Access revocation has been initiated. A review campaign has been created for any remaining access.
 ```
 
@@ -147,7 +149,7 @@ Your Salesforce access has been unused for 30 days. If you still need this acces
 
 6. Add a **Send Slack Message** step. Set the channel to `#it-access` and the message to:
 ```
-Salesforce access revoked for {{ ctx.trigger.user.display_name }} ({{ ctx.trigger.user.email }}) due to 30+ days of inactivity.
+Salesforce access revoked for {{ ctx.trigger.account.displayName }} ({{ ctx.trigger.account.email }}) due to 30+ days of inactivity.
 ```
 
 ### Why these choices
@@ -205,17 +207,17 @@ Publish the automation and monitor the first few executions in the execution his
 
 3. Set up a request policy requiring manager approval.
 
-4. Add a **Call Function** step. Select your provisioning function. Pass the form inputs as parameters:
+4. Add a **Call Function** step. Select your provisioning function. Pass the form inputs as parameters, where `environment_type` is the key of the form field you defined (`duration` below works the same way):
 ```
-environment_type: ctx.trigger.form_fields.environment_type
-requested_by: ctx.trigger.user.email
+environment_type: ctx.trigger.requestData.environment_type
+requested_by: ctx.trigger.requestorInformation.email
 ```
 
 5. Add a **Send Slack Message** step. Notify the requester using the function's output:
 ```
 Your {{ ctx.provision.environment_type }} environment is ready!
 URL: {{ ctx.provision.environment_url }}
-This environment will be automatically deprovisioned in {{ ctx.trigger.form_fields.duration }}.
+This environment will be automatically deprovisioned in {{ ctx.trigger.requestData.duration }}.
 ```
 
 6. Add a **Wait for Duration** step. The duration should match the value from the form. If the form offers fixed options like 1/3/7 days, you can set the wait duration to match the longest option and use step conditions, or create separate automations per duration.
@@ -233,7 +235,7 @@ This environment will be automatically deprovisioned in {{ ctx.trigger.form_fiel
 ### Why these choices
 
 - **On Demand** is required for requestable automations. It ensures the workflow only runs when someone explicitly requests it.
-- **Form fields** capture structured input that flows into the automation as `ctx.trigger.form_fields`, making the provisioning step dynamic.
+- **Form fields** capture structured input that flows into the automation as `ctx.trigger.requestData`, making the provisioning step dynamic.
 - **Function step** handles the provisioning logic (API calls, resource creation) that built-in steps can't do.
 - **Wait + webhook** creates a time-boxed access pattern: provision, use, automatically clean up.
 
@@ -252,7 +254,7 @@ Test the requestable automation as described in the [requestable automations](/p
 | Component | Configuration |
 |---|---|
 | Trigger | Schedule for App User (app: AWS Production, weekly) |
-| Condition | `subject.employmentType == "CONTRACTOR"` |
+| Condition | `subject.employment_type == "Contractor"` |
 | Step 1 | Call Function -- check access duration, return days_active and should_review |
 | Step 2 (conditional) | Create Campaign -- if should_review is true |
 | Step 3 (conditional) | Send Email -- if days_active > 90, alert compliance |
@@ -267,15 +269,16 @@ Test the requestable automation as described in the [requestable automations](/p
 
 2. Add a trigger condition to scope to contractors:
 ```go
-subject.employmentType == "CONTRACTOR"
+subject.employment_type == "Contractor"
 ```
    This ensures the automation only runs for contractor accounts, not all AWS users.
 
 3. Add a **Call Function** step (name it `access_check`). Select your function and pass the user and app context:
 ```
-user_id: ctx.trigger.user_id
-app_id: ctx.trigger.app_id
+user_id: ctx.trigger.newAccount.identityUserId
+app_id: ctx.trigger.newAccount.appId
 ```
+   `identityUserId` is empty for an account that isn't linked to a C1 user. Add a step condition `has(ctx.trigger.newAccount.identityUserId)` to skip those accounts.
 
 4. Add a **Create Campaign** step. Select a review template targeting the contractor's AWS access. On the **Advanced** tab, add a step condition:
 ```go
@@ -289,7 +292,7 @@ ctx.access_check.days_active > 90
 ```
 In the email body:
 ```
-Contractor {{ ctx.trigger.user.display_name }} has held AWS production access for {{ ctx.access_check.days_active }} days. A review campaign has been created.
+Contractor {{ ctx.trigger.newAccount.displayName }} has held AWS production access for {{ ctx.access_check.days_active }} days. A review campaign has been created.
 ```
 
 ### Why these choices
@@ -335,18 +338,14 @@ The **Set credential** step used in this example is in early access and is only 
 
 3. Add a **Set credential** step. Select the self-hosted connector for your application. Set the target account to:
 ```
-ctx.trigger.app_user_id
+ctx.trigger.newAccount.id
 ```
 Set the credential to the output of the previous step:
 ```
 ctx.initial_password.credential_ref
 ```
 
-4. Add a **Store credential** step. Set the credential to `ctx.initial_password.credential_ref`. Select **Paper Vault** as the vault type and set the recipient to the new user's manager:
-```
-ctx.trigger.user.manager_id
-```
-Set auth type to **SSO (Internal)** so the manager must authenticate before retrieving the secret. Leave max views at **1** so the link self-destructs after the manager retrieves it.
+4. Add a **Store credential** step. Set the credential to `ctx.initial_password.credential_ref`. Select **Paper Vault** as the vault type and set the recipient to the new user's manager. The trigger has no manager ID. The recipient must come from data the automation already has or from a value you set. The account owner's ID is in `ctx.trigger.newAccount.identityUserId` only when the account is linked to a C1 user. Set auth type to **SSO (Internal)** so the manager must authenticate before retrieving the secret. Leave max views at **1** so the link self-destructs after the manager retrieves it.
 
 ### Why these choices
 

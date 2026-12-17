@@ -41,7 +41,7 @@ The expression is evaluated and replaced with its result.
 ### String templates
 
 ```
-Hello {{ ctx.trigger.user.display_name }}!
+Hello {{ ctx.trigger.newUser.displayName }}!
 ```
 
 Result: `Hello John Smith!`
@@ -52,7 +52,7 @@ When the entire template is valid JSON after interpolation, it's parsed as a str
 
 ```json
 {
-  "name": "{{ ctx.trigger.user.display_name }}",
+  "name": "{{ ctx.trigger.newUser.displayName }}",
   "email": "{{ ctx.step_one.email }}"
 }
 ```
@@ -60,7 +60,7 @@ When the entire template is valid JSON after interpolation, it's parsed as a str
 Result: A structured object with `name` and `email` fields accessible in later steps.
 
 <Note>
-Template expressions are evaluated at runtime when the step executes. If a referenced field doesn't exist, the step will fail.
+Template expressions are evaluated at runtime when the step executes. If a template references a key that doesn't exist, the template renders an empty string and C1 logs a warning.
 </Note>
 
 ---
@@ -72,20 +72,19 @@ Template expressions are evaluated at runtime when the step executes. If a refer
 The trigger context varies by workflow trigger type. Common patterns:
 
 ```go
-// User who triggered the workflow
-ctx.trigger.user.display_name
-ctx.trigger.user.email
-ctx.trigger.user_id
+// Subject user (User created, User updated, Schedule for user)
+ctx.trigger.newUser.displayName
+ctx.trigger.newUser.email
+ctx.trigger.newUser.id
 
 // For user change triggers
 // WRONG TRIGGER TYPE: Fails if this isn't a user-change trigger
 ctx.trigger.oldUser.email
 ctx.trigger.newUser.email
 
-// Custom trigger data
+// Custom trigger data (Incoming webhook: top-level keys of the request body)
 // DANGER: Fails if these fields don't exist - check has() first
-ctx.trigger.source_ip
-ctx.trigger.custom_field
+has(ctx.trigger.custom_field) ? ctx.trigger.custom_field : ""
 ```
 
 ### From previous steps
@@ -97,8 +96,8 @@ Access output from any completed step by its step name:
 // DANGER: Fails if step_one doesn't exist or didn't produce user_id
 ctx.step_one.user_id
 
-// Array access from step output
-ctx.lookup_step.users[0].email
+// Array access from step output - check the list isn't empty before using [0]
+size(ctx.lookup_step.users) > 0 ? ctx.lookup_step.users[0].email : ""
 
 // Nested object access
 ctx.api_call.response.data.id
@@ -118,7 +117,7 @@ Step names in `ctx.<step_name>` must match exactly. If you rename a step, update
 
 **Step 2 (lookup):** Find user details
 ```
-{{ ctx.trigger.user_id }}
+{{ ctx.trigger.newUser.id }}
 ```
 
 **Step 3 (action):** Use looked-up data
@@ -130,10 +129,11 @@ Step names in `ctx.<step_name>` must match exactly. If you rename a step, update
 
 ```go
 // Step 1: Get user
-ctx.trigger.user_id
+ctx.trigger.newUser.id
 
 // Step 2: Get user's manager (uses step 1 output)
-ctx.step_1.user.manager_id
+// A user without a manager has no manager_id, so check before reading it
+has(ctx.step_1.user.manager_id) ? ctx.step_1.user.manager_id : ""
 
 // Step 3: Get manager's email (uses step 2 output)
 ctx.step_2.manager.email
@@ -145,13 +145,14 @@ Use CEL in step conditions to skip steps based on previous data:
 
 ```go
 // Only run this step if the user is a contractor
-ctx.trigger.user.employment_type == "contractor"
+has(ctx.trigger.newUser.employmentType) && ctx.trigger.newUser.employmentType == "Contractor"
 
 // Only run if previous step found results
 size(ctx.lookup_step.results) > 0
 
-// Only run if user changed departments
-ctx.trigger.oldUser.department != ctx.trigger.newUser.department
+// Only run if user changed departments (department can be absent)
+(has(ctx.trigger.oldUser.department) ? ctx.trigger.oldUser.department : "") !=
+  (has(ctx.trigger.newUser.department) ? ctx.trigger.newUser.department : "")
 ```
 
 ---
@@ -160,32 +161,38 @@ ctx.trigger.oldUser.department != ctx.trigger.newUser.department
 
 ### User change detection
 
+Trigger conditions:
+
 ```go
 // Detect any email change
 ctx.trigger.oldUser.email != ctx.trigger.newUser.email
 
 // Detect status change to disabled
-ctx.trigger.oldUser.status == UserStatus.ENABLED &&
-  ctx.trigger.newUser.status == UserStatus.DISABLED
+ctx.trigger.oldUser.directory_status == UserStatus.ENABLED &&
+  ctx.trigger.newUser.directory_status == UserStatus.DISABLED
 
 // Detect department change
 ctx.trigger.oldUser.department != ctx.trigger.newUser.department
 ```
 
+<Note>
+The `UserStatus` enum comparison works in a trigger condition, where `ctx.trigger.newUser` and `ctx.trigger.oldUser` are typed users. Use the snake_case field names there, such as `directory_status` and `display_name`. The camelCase names are deprecated aliases. In step expressions and templates, `ctx.trigger.newUser.directoryStatus` is a string such as `"DISABLED"`, so a comparison with `UserStatus.DISABLED` is always false there. At run time, C1 builds `ctx.trigger.newUser` and `ctx.trigger.oldUser` from the user's API representation, so their field names are camelCase, such as `ctx.trigger.newUser.displayName`. Reading a snake_case name such as `ctx.trigger.newUser.directory_status` in a step fails the step with a "no such key" error.
+</Note>
+
 ### Building notification messages
 
 ```
-User {{ ctx.trigger.user.display_name }} ({{ ctx.trigger.user.email }})
-has been {{ ctx.trigger.newUser.status == UserStatus.DISABLED ? "disabled" : "updated" }}.
+User {{ ctx.trigger.newUser.displayName }} ({{ ctx.trigger.newUser.email }})
+has been {{ ctx.trigger.newUser.directoryStatus == "DISABLED" ? "disabled" : "updated" }}.
 ```
 
 ### Extracting data for API calls
 
 ```json
 {
-  "user_id": "{{ ctx.trigger.user_id }}",
-  "action": "{{ ctx.trigger.action_type }}",
-  "timestamp": "{{ ctx.trigger.timestamp }}"
+  "user_id": "{{ ctx.trigger.newUser.id }}",
+  "email": "{{ ctx.trigger.newUser.email }}",
+  "updated_at": "{{ ctx.trigger.newUser.updatedAt }}"
 }
 ```
 
@@ -193,11 +200,13 @@ has been {{ ctx.trigger.newUser.status == UserStatus.DISABLED ? "disabled" : "up
 
 ```go
 // Check if field exists before using it
-has(ctx.trigger.user.manager_id) ? ctx.trigger.user.manager_id : "no-manager"
+has(ctx.trigger.newUser.managerIds) && size(ctx.trigger.newUser.managerIds) > 0
+  ? ctx.trigger.newUser.managerIds[0]
+  : "no-manager"
 
 // Check nested fields
-has(ctx.trigger.user.profile) && has(ctx.trigger.user.profile.cost_center)
-  ? ctx.trigger.user.profile.cost_center
+has(ctx.trigger.newUser.profile) && has(ctx.trigger.newUser.profile.cost_center)
+  ? ctx.trigger.newUser.profile.cost_center
   : "unknown"
 ```
 
@@ -243,13 +252,13 @@ ctx.trigger.oldAccount.status  // For account triggers
 
 ```go
 // BAD: Missing closing braces
-{{ ctx.trigger.user.email }
+{{ ctx.trigger.newUser.email }
 
 // BAD: Extra spaces inside braces (depends on parser)
-{{  ctx.trigger.user.email  }}
+{{  ctx.trigger.newUser.email  }}
 
 // GOOD: Clean syntax
-{{ ctx.trigger.user.email }}
+{{ ctx.trigger.newUser.email }}
 ```
 
 ### Null reference in chain
@@ -293,10 +302,10 @@ When accessing nested data across steps:
 
 ```go
 // Build up safely
-has(ctx.trigger.user) &&
-has(ctx.trigger.user.profile) &&
-has(ctx.trigger.user.profile.cost_center)
-  ? ctx.trigger.user.profile.cost_center
+has(ctx.trigger.newUser) &&
+has(ctx.trigger.newUser.profile) &&
+has(ctx.trigger.newUser.profile.cost_center)
+  ? ctx.trigger.newUser.profile.cost_center
   : "default"
 ```
 
@@ -306,7 +315,7 @@ Instead of failing on missing data, use step conditions:
 
 ```go
 // Step condition: Only run if user has a manager
-has(ctx.trigger.user.manager_id) && ctx.trigger.user.manager_id != ""
+has(ctx.trigger.newUser.managerIds) && size(ctx.trigger.newUser.managerIds) > 0
 ```
 
 ### Test with representative data

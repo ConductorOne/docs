@@ -66,6 +66,7 @@ Enums are predefined constants. Always use the full enum name (e.g., `UserStatus
 | `UserStatus.ENABLED` | User is active |
 | `UserStatus.DISABLED` | User is disabled |
 | `UserStatus.DELETED` | User is deleted |
+| `UserStatus.UNKNOWN` | User's status is unknown |
 
 #### UserType
 
@@ -90,13 +91,13 @@ Enums are predefined constants. Always use the full enum name (e.g., `UserStatus
 
 #### AppUserStatus (for triggers)
 
-Used in `ctx.trigger.oldAccount.status.status` and `ctx.trigger.newAccount.status.status`:
+This enum's name is `Status`, not `UserStatus`. Use it in `ctx.trigger.oldAccount.status.status` and `ctx.trigger.newAccount.status.status`:
 
 | Value | Meaning |
 |:------|:--------|
-| `APP_USER_STATUS_ENABLED` | Account is active |
-| `APP_USER_STATUS_DISABLED` | Account is disabled |
-| `APP_USER_STATUS_DELETED` | Account is deleted |
+| `Status.ENABLED` | Account is active |
+| `Status.DISABLED` | Account is disabled |
+| `Status.DELETED` | Account is deleted |
 
 #### AppUserType
 
@@ -136,17 +137,16 @@ Represents a person in the C1 directory. This is your organization's user record
 | `id` | string | Unique user identifier |
 | `email` | string | Primary email address |
 | `emails` | list&lt;string&gt; | All email addresses |
-| `displayName` | string | Display name |
+| `display_name` | string | Display name |
 | `username` | string | Username |
 | `usernames` | list&lt;string&gt; | All usernames |
 | `department` | string | Department |
-| `jobTitle` | string | Job title |
-| `employmentType` | string | Employment type (e.g., "Full Time") |
-| `employmentStatus` | string | Employment status (e.g., "Active") |
+| `job_title` | string | Job title |
+| `employment_type` | string | Employment type (e.g., "Full-Time") |
+| `employment_status` | string | Employment status (e.g., "Active") |
 | `status` | UserStatus | User status enum |
-| `directoryStatus` | UserStatus | Directory sync status |
+| `directory_status` | UserStatus | Directory sync status |
 | `type` | UserType | User type enum |
-| `manager` | string | Manager's email |
 | `manager_id` | string | Manager's user ID |
 | `profile` | map | Custom profile attributes |
 | `attributes` | map | Custom user attributes |
@@ -172,15 +172,15 @@ Represents a user's account within a specific connected application (e.g., their
 | Field | Type | Description |
 |:------|:-----|:------------|
 | `id` | string | App user identifier |
-| `displayName` | string | Display name |
+| `display_name` | string | Display name |
 | `username` | string | Username in the app |
 | `usernames` | list&lt;string&gt; | All usernames |
 | `email` | string | Email in the app |
 | `emails` | list&lt;string&gt; | All emails |
-| `employeeIds` | list&lt;string&gt; | Employee IDs |
+| `employee_ids` | list&lt;string&gt; | Employee IDs |
 | `app_user_type` | AppUserType | Account type (service account, system account, or user) |
 | `status` | AppUserStatus | Nested status object |
-| `status.status` | enum | APP_USER_STATUS_ENABLED/DISABLED/DELETED |
+| `status.status` | enum | `Status.ENABLED`, `Status.DISABLED`, or `Status.DELETED` |
 | `status.details` | string | Status details |
 | `profile` | map | Custom profile attributes |
 | `attributes` | map | Attribute mappings |
@@ -191,14 +191,7 @@ Read a key from an AppUser's `profile` map with dot notation, the same way you r
 // Account-change trigger: check a profile attribute on the updated account
 has(ctx.trigger.newAccount.profile.department) &&
   ctx.trigger.newAccount.profile.department == "IT"
-
-// Automation step: check whether any of the user's accounts in an app has a matching profile attribute
-c1.user.v1.ListAppUsersForUser(ctx.trigger.user, "<app-id>").exists(a,
-  has(a.profile.department) && a.profile.department == "IT"
-)
 ```
-
-In `exists(a, ...)`, `a` is a variable name you choose. CEL evaluates the condition once for each AppUser in the list and returns `true` if any evaluation is `true`.
 
 #### Task
 
@@ -224,18 +217,6 @@ The app that owns an entitlement or resource. See [App object](#app-object) for 
 
 **Available as:** `entitlement.app` (wherever `entitlement` is available, except automation triggers)
 
-#### IP
-
-Represents an IP address with properties for classification. See [IP address object](#ip-address-object) for all fields.
-
-**Created by:** `ip("1.2.3.4")`
-
-#### CIDR
-
-Represents a network range for IP matching. See [IP CIDR object](#ip-cidr-object) for all methods.
-
-**Created by:** `cidr("10.0.0.0/8")`
-
 #### Context (ctx)
 
 Workflow execution context containing trigger data and step outputs. See [Context object](#context-object-ctx) for all fields.
@@ -254,7 +235,6 @@ These variables are automatically available in specific contexts.
 | `entitlement` | Entitlement | Policies, entitlement configuration rules, Account provisioning | The entitlement being requested or evaluated |
 | `appOwners` | list&lt;User&gt; | Policy step approvers only | Owners of the application |
 | `ctx` | Context | Automations only | Workflow context and trigger data |
-| `ip` | IP | Policies, Automations | Requestor's IP address (when available) |
 
 ---
 
@@ -297,18 +277,18 @@ These library functions let you interact with the C1 system to look up whether a
 - `FindByEmail` fails if email doesn't exist in directory - verify emails before deploying
 - `FindByName` returns the first matching user if multiple users share the same display name - use with caution when names may not be unique
 - `GetByID` fails if user ID doesn't exist
-- `GetManagers` returns empty list `[]` if user has no manager - **this silently skips approval steps**
+- `GetManagers` returns empty list `[]` if user has no manager — **the step is assigned to the configured fallback, or, if none is set, to Super Administrators (for certification steps, to the campaign owners first)**
 - `DirectReports` returns empty list `[]` if user has no reports
 - `GetEntitlementMembers` returns empty list `[]` if entitlement has no members
-- `GetEntitlementOwners` returns empty list `[]` if the entitlement has no owners — add a fallback to prevent silently skipping the approval step
+- `GetEntitlementOwners` returns empty list `[]` if the entitlement has no owners — add a fallback so the step isn't reassigned to Super Administrators
 - `GetDelegates` returns at most one user — only the user's first active delegation, even though it's typed as a list — and returns empty list `[]` if the user has no active delegate right now
 - `HasDelegate` returns `false` under the same conditions `GetDelegates` returns an empty list; use it to guard a fallback instead of relying on `GetDelegates` alone, the same way `GetManagers` needs one
 
 <Warning>
-**Critical:** When `GetManagers` returns an empty list in a policy approver expression, the approval step is silently skipped rather than failing. Always add a fallback approver:
+**Critical:** When `GetManagers` returns an empty list in a policy approver expression, C1 assigns the step to the configured fallback, or, if none is set, to Super Administrators (for certification steps, to the campaign owners first). The audit log records the reassignment. Always add a fallback approver:
 
 ```go
-// DANGER without fallback: step skipped if no manager
+// DANGER without fallback: step goes to Super Administrators if no manager
 c1.directory.users.v1.GetManagers(subject)
 
 // SAFE with fallback: uses app owners if no manager
@@ -375,10 +355,6 @@ See [TimeFormat enum](#timeformat) for all constants. You can also use custom Go
 // Check if user's hire date is within last 30 days (if stored in profile)
 has(subject.profile.hire_date) &&
 time.parse(subject.profile.hire_date, TimeFormat.DATE) > now() - duration("720h")
-
-// Account modified this month (in automations)
-has(ctx.trigger.newAccount.updated_at) &&
-timestamp(ctx.trigger.newAccount.updated_at) >= time.start_of(now(), "month")
 ```
 
 **Business hours checking:**
@@ -481,52 +457,57 @@ These fields are used in the majority of condition expressions:
 | `subject.id` | string | Unique user identifier | `subject.id == "user123"` | Specific user targeting |
 | `subject.email.startsWith` | string | Email prefix check | `subject.email.startsWith("admin")` | Admin user identification |
 | `subject.email.endsWith` | string | Email domain check | `subject.email.endsWith("@company.com")` | Employee vs contractor |
-| `subject.manager` | string | User's manager email | `subject.manager == "boss@company.com"` | Manager-based routing |
 | `subject.manager_id` | string | User's manager ID | `subject.manager_id != ""` | Check if user has manager |
 
 <Note>
-Both `subject.manager` (email) and `subject.manager_id` (ID) are available. Use `manager` for email-based comparisons and `manager_id` to check existence or for ID-based lookups with `GetByID`.
+`subject.manager_id` holds the manager's user ID. Use it to check whether a user has a manager, or look the manager up with `c1.directory.users.v1.GetByID(subject.manager_id)`. `GetByID` returns an error for an empty or unknown ID, so check first: `has(subject.manager_id) ? c1.directory.users.v1.GetByID(subject.manager_id).email : ""`. To get a user's managers as a list, use `c1.directory.users.v1.GetManagers(subject)`. There is no `subject.manager` field.
 </Note>
 
 #### Organizational fields
 
 | Field | Data type | Description | Example usage | Common use cases |
 | :--- | :--- | :--- | :--- | :--- |
-| `subject.jobTitle` | string | User's job title | `subject.jobTitle == "Senior Developer"` | Role-based access |
-| `subject.employmentType` | string | Employment type | `subject.employmentType == "Full Time"` | Employment status checks |
-| `subject.employmentStatus` | string | Employment status | `subject.employmentStatus == "Active"` | Active employee verification |
+| `subject.job_title` | string | User's job title | `subject.job_title == "Senior Developer"` | Role-based access |
+| `subject.employment_type` | string | Employment type | `subject.employment_type == "Full-Time"` | Employment status checks |
+| `subject.employment_status` | string | Employment status | `subject.employment_status == "Active"` | Active employee verification |
+
+<Note>
+Employment type is free text that C1 copies as is from your directory's Employment Type attribute mapping. It has no fixed set of values, and C1 doesn't change its case. Check the values your users have and match them exactly, including case and separators, or use `subject.employment_type.lowerAscii()` when your sources differ. The examples in these docs use "Full-Time" and "Contractor" as illustrations.
+</Note>
 
 #### Status and directory fields
 
 | Field | Data type | Description | Example usage | Common use cases |
 | :--- | :--- | :--- | :--- | :--- |
-| `subject.directoryStatus` | enum | Directory sync status | `subject.directoryStatus == UserStatus.ENABLED` | Directory health checks |
-| `subject.profile` | map[string]interface{} | Profile attributes | `subject.profile.department == "IT"` | Custom profile data access |
-| `subject.attributes.<CUSTOM_USER_ATTRIBUTE>` | varies | Custom user attributes | `subject.attributes.contractor == "true"` | Custom business logic |
+| `subject.directory_status` | enum | Directory sync status | `subject.directory_status == UserStatus.ENABLED` | Directory health checks |
+| `subject.profile` | map[string]interface{} | Profile attributes | `has(subject.profile.department) && subject.profile.department == "IT"` | Custom profile data access |
+| `subject.attributes.<CUSTOM_USER_ATTRIBUTE>` | varies | Custom user attributes | `has(subject.attributes.contractor) && subject.attributes.contractor == "true"` | Custom business logic |
 
 <Tip>
 **Use custom user attributes.** 
 
 You can write condition expressions that leverage the custom user attributes you've set up in C1. Any [custom user attribute](/product/admin/attributes) can be passed in to the `subject.attributes.<CUSTOM USER ATTRIBUTE>` property and used in your condition expressions. 
+
+Guard optional data: an expression that reads a profile key or attribute that a user doesn't have returns an error. `has()` returns `false` instead, so test with `has()` first, as in the examples above.
 </Tip>
 
 ### User object
 
-The user object is used when referencing other users in the system (not the current subject).
+A user has the fields below. In a CEL expression, `subject` is the current user, and directory functions such as `c1.directory.users.v1.GetByID` return users with the same fields.
 
 | Field | Data type | Description | Example usage | Common use cases |
 | :--- | :--- | :--- | :--- | :--- |
-| `user.id` | string | Unique user identifier | `user.id == "user123"` | Specific user targeting |
-| `user.email` | string | User's email address | `user.email.endsWith("@company.com")` | Email-based filtering |
-| `user.displayName` | string | User's display name | `user.displayName == "John Doe"` | Name-based identification |
-| `user.username` | string | User's username | `user.username == "johndoe"` | Username-based filtering |
-| `user.department` | string | User's department | `user.department == "Engineering"` | Department-based grouping |
-| `user.jobTitle` | string | User's job title | `user.jobTitle == "Manager"` | Role-based filtering |
-| `user.status` | UserStatus enum | User's active status | `user.status == UserStatus.ENABLED` | Active user verification |
-| `user.directoryStatus` | UserStatus enum | Directory sync status | `user.directoryStatus == UserStatus.ENABLED` | Directory health checks |
-| `user.employmentType` | string | Employment type | `user.employmentType == "Full Time"` | Employment status filtering |
-| `user.employmentStatus` | string | Employment status | `user.employmentStatus == "Active"` | Active employee verification |
-| `user.profile` | JSON | Profile attributes | `user.profile.department == "IT"` | Custom profile data access |
+| `subject.id` | string | Unique user identifier | `subject.id == "user123"` | Specific user targeting |
+| `subject.email` | string | User's email address | `subject.email.endsWith("@company.com")` | Email-based filtering |
+| `subject.display_name` | string | User's display name | `subject.display_name == "John Doe"` | Name-based identification |
+| `subject.username` | string | User's username | `subject.username == "johndoe"` | Username-based filtering |
+| `subject.department` | string | User's department | `subject.department == "Engineering"` | Department-based grouping |
+| `subject.job_title` | string | User's job title | `subject.job_title == "Manager"` | Role-based filtering |
+| `subject.status` | UserStatus enum | User's active status | `subject.status == UserStatus.ENABLED` | Active user verification |
+| `subject.directory_status` | UserStatus enum | Directory sync status | `subject.directory_status == UserStatus.ENABLED` | Directory health checks |
+| `subject.employment_type` | string | Employment type | `subject.employment_type == "Full-Time"` | Employment status filtering |
+| `subject.employment_status` | string | Employment status | `subject.employment_status == "Active"` | Active employee verification |
+| `subject.profile` | JSON | Profile attributes | `has(subject.profile.department) && subject.profile.department == "IT"` | Custom profile data access |
 
 ### Task object
 
@@ -535,15 +516,15 @@ The task object is used in policy expressions to reference the current access re
 | Field | Data type | Description | Example usage | Common use cases |
 | :--- | :--- | :--- | :--- | :--- |
 | `task.id` | string | Unique task identifier | `task.id == "task123"` | Specific task targeting |
-| `task.numericId` | string | Numeric task identifier | `task.numericId == "12345"` | Numeric task reference |
-| `task.displayName` | string | Human-readable task name | `task.displayName == "Access Request"` | Task identification |
+| `task.numeric_id` | string | Numeric task identifier | `task.numeric_id == "12345"` | Numeric task reference |
+| `task.display_name` | string | Human-readable task name | `task.display_name == "Access Request"` | Task identification |
 | `task.origin` | TaskOrigin enum | Where the task was created | `task.origin == TaskOrigin.SLACK` | Route based on creation source |
-| `task.isGrantPermanent` | Boolean | Whether access is permanent | `task.isGrantPermanent == true` | Permanent vs temporary access |
-| `task.grantDuration` | duration | How long access is granted | `task.grantDuration > duration("2h")` | Time-based access control |
-| `task.subjectUserId` | string | ID of the user who is the subject of the task | `task.subjectUserId == task.requestorUserId` | Self-service access checks |
-| `task.requestorUserId` | string | ID of the user who created the task | `task.requestorUserId == "user123"` | Requestor-based routing |
+| `task.is_grant_permanent` | Boolean | Whether access is permanent | `task.is_grant_permanent == true` | Permanent vs temporary access |
+| `task.grant_duration` | duration | How long access is granted | `task.grant_duration > duration("2h")` | Time-based access control |
+| `task.subject_user_id` | string | ID of the user who is the subject of the task | `task.subject_user_id == task.requestor_user_id` | Self-service access checks |
+| `task.requestor_user_id` | string | ID of the user who created the task | `task.requestor_user_id == "user123"` | Requestor-based routing |
 | `task.created_at` | timestamp | When the task was created | `task.created_at > now() - duration("24h")` | Time-based routing, after-hours handling |
-| `task.analysis` | analysis | Task analysis data | `task.analysis.hasConflictViolations` | Access conflict detection |
+| `task.analysis` | analysis | Task analysis data | `task.analysis.has_conflict_violations` | Access conflict detection |
 
 See [TaskOrigin enum](#taskorigin) for all possible values.
 
@@ -554,8 +535,8 @@ The task analysis object provides information about potential access conflicts a
 | Field | Data type | Description | Example usage | Common use cases |
 | :--- | :--- | :--- | :--- | :--- |
 | `task.analysis.id` | string | Analysis identifier | `task.analysis.id == "analysis123"` | Specific analysis reference |
-| `task.analysis.hasConflictViolations` | Boolean | Whether conflicts exist | `task.analysis.hasConflictViolations` | Check for access conflicts |
-| `task.analysis.conflictViolations` | array of strings | List of conflict IDs | `"conflict123" in task.analysis.conflictViolations` | Specific conflict detection |
+| `task.analysis.has_conflict_violations` | Boolean | Whether conflicts exist | `task.analysis.has_conflict_violations` | Check for access conflicts |
+| `task.analysis.conflict_violations` | array of strings | List of conflict IDs | `"conflict123" in task.analysis.conflict_violations` | Specific conflict detection |
 
 ### Entitlement object
 
@@ -564,10 +545,10 @@ The `entitlement` object is available in policy conditions, policy approver expr
 | Field | Data type | Description | Example usage | Common use cases |
 | :--- | :--- | :--- | :--- | :--- |
 | `entitlement.id` | string | Entitlement identifier | `entitlement.id == "entitlement123"` | Specific entitlement reference |
-| `entitlement.appId` | string | Application identifier | `entitlement.appId == "app123"` | Application-specific logic |
+| `entitlement.app_id` | string | Application identifier | `entitlement.app_id == "app123"` | Application-specific logic |
 | `entitlement.risk_level_value_id` | string | Risk level attribute value ID | `entitlement.risk_level_value_id == "high"` | Risk-based approval workflows |
-| `entitlement.complianceFrameworks` | list of strings | Names of the compliance frameworks tagged on the entitlement. Includes built-in frameworks (`SOC2`, `PCI`, `HIPAA`, `SOX`, `NYDFS`) and any custom frameworks you've created. Empty list when none are tagged. Case-sensitive. `entitlement.compliance_frameworks` also works. | `"SOX" in entitlement.complianceFrameworks` | Route requests for in-scope entitlements to a dedicated approval step |
-| `entitlement.app` | App | The app that owns the entitlement. See [App object](#app-object). | `entitlement.app.displayName == "Salesforce"` | App-specific logic |
+| `entitlement.compliance_frameworks` | list of strings | Names of the compliance frameworks tagged on the entitlement. Includes built-in frameworks (`SOC2`, `PCI`, `HIPAA`, `SOX`, `NYDFS`) and any custom frameworks you've created. Empty list when none are tagged. Case-sensitive. `entitlement.compliance_frameworks` also works. | `"SOX" in entitlement.compliance_frameworks` | Route requests for in-scope entitlements to a dedicated approval step |
+| `entitlement.app` | App | The app that owns the entitlement. See [App object](#app-object). | `entitlement.app.display_name == "Salesforce"` | App-specific logic |
 | `entitlement.annotations` | map of string to string | [Annotations](/product/admin/object-annotations) set on the entitlement | `"team" in entitlement.annotations` | Metadata-driven routing |
 
 For examples, see [Route requests by compliance framework](/product/admin/expressions-examples#route-requests-by-compliance-framework) and [Route requests by app annotation](/product/admin/expressions-examples#route-requests-by-app-annotation).
@@ -579,7 +560,7 @@ The `app` object describes the app that owns an entitlement. Read it as `entitle
 | Field | Data type | Description | Example usage |
 | :--- | :--- | :--- | :--- |
 | `entitlement.app.id` | string | App identifier | `entitlement.app.id == "app123"` |
-| `entitlement.app.displayName` | string | App display name | `entitlement.app.displayName == "Salesforce"` |
+| `entitlement.app.display_name` | string | App display name | `entitlement.app.display_name == "Salesforce"` |
 | `entitlement.app.description` | string | App description | `entitlement.app.description.contains("production")` |
 | `entitlement.app.annotations` | map of string to string | [Annotations](/product/admin/object-annotations) set on the app. Empty map when the app has none. | `entitlement.app.annotations["team"] == "platform"` |
 
@@ -590,32 +571,6 @@ Reading a key that isn't set on an annotations map returns a runtime error. Chec
 ```
 
 If the app can't be found, for example because it was deleted, `entitlement.app` is empty rather than an error. Automation triggers (`ctx.trigger.entitlement`) can't resolve `entitlement.app`, and expressions that read it there fail.
-
-### IP address object
-
-The IP address object is used for network-based access control and filtering.
-
-| Field | Data type | Description | Example usage | Common use cases |
-| :--- | :--- | :--- | :--- | :--- |
-| `ip.is4` | Boolean | Whether IP is IPv4 | `ip.is4` | IPv4-specific logic |
-| `ip.is6` | Boolean | Whether IP is IPv6 | `ip.is6` | IPv6-specific logic |
-| `ip.isPrivate` | Boolean | Whether IP is private | `ip.isPrivate` | Internal network access |
-| `ip.isLoopback` | Boolean | Whether IP is loopback | `ip.isLoopback` | Localhost detection |
-| `ip.isGlobalUnicast` | Boolean | Whether IP is global unicast | `ip.isGlobalUnicast` | Public IP detection |
-| `ip.isMulticast` | Boolean | Whether IP is multicast | `ip.isMulticast` | Multicast traffic detection |
-| `ip.isInterfaceLocalMulticast` | Boolean | Whether IP is interface local multicast | `ip.isInterfaceLocalMulticast` | Local multicast detection |
-| `ip.isLinkLocalMulticast` | Boolean | Whether IP is link local multicast | `ip.isLinkLocalMulticast` | Link local multicast detection |
-| `ip.isUnspecified` | Boolean | Whether IP is unspecified | `ip.isUnspecified` | Invalid IP detection | 
-
-### IP CIDR object
-
-The IP CIDR object is used for network range-based access control and filtering.
-
-| Function | Description | Example usage | Common use cases |
-| :--- | :--- | :--- | :--- |
-| `cidr('10.1.2.0/24').contains(ip('1.2.3.4'))` | Check if IP is within CIDR range | `cidr('10.1.2.0/24').contains(ip('10.1.2.5'))` | Network-based access control |
-| `ip('10.1.2.5').within(cidr('10.1.2.0/24'))` | Check if IP is within CIDR range | `ip('10.1.2.5').within(cidr('10.1.2.0/24'))` | Alternative syntax for range checking |
-| `cidr('10.1.2.0/24', '5.4.3.2/32')` | Create CIDR range with multiple networks | `cidr('10.1.2.0/24', '5.4.3.2/32')` | Multiple network range definition |
 
 ## Object usage reference
 
@@ -631,8 +586,6 @@ Understanding where each object can be used helps you write effective CEL expres
 | task.analysis | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ |
 | entitlement | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | ctx | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ |
-| ip | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ |
-| ip CIDR | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ | <Icon icon="circle-minus" iconType="solid"  color="red"/>️ |
 
 \* In Automations, user data is accessed through the `ctx` object (e.g., `ctx.trigger.newUser`, `ctx.trigger.oldUser`)
 
@@ -649,7 +602,7 @@ Understanding where each object can be used helps you write effective CEL expres
 subject.department == "Engineering"
 
 // Policy expression - route to user's manager
-c1.directory.users.v1.FindByEmail(subject.manager)
+c1.directory.users.v1.GetManagers(subject)
 ```
 
 *In Groups:*
@@ -672,8 +625,8 @@ subject.status == UserStatus.DISABLED
 
 *In Account provisioning:*
 ```go
-// Data mapping - use user's first name
-subject.attributes.firstName
+// Data mapping - use user's first name, or an empty value if it isn't set
+has(subject.attributes.firstName) ? subject.attributes.firstName : ""
 ```
 
 ### User object
@@ -692,19 +645,19 @@ c1.directory.users.v1.GetByID("user123")
 *In Groups:*
 ```go
 // Group membership - include users by department
-user.department == "Engineering"
+subject.department == "Engineering"
 ```
 
 *In Automations:*
 ```go
-// Automation step - modify specific user
-user.status == UserStatus.DISABLED
+// Automation trigger condition - the user is disabled
+subject.status == UserStatus.DISABLED
 ```
 
 *In Campaigns:*
 ```go
 // User selection - include users by status
-user.status == UserStatus.ENABLED
+subject.status == UserStatus.ENABLED
 ```
 
 ### Task object
@@ -720,13 +673,13 @@ user.status == UserStatus.ENABLED
 task.origin == TaskOrigin.SLACK
 
 // Policy conditional - check for access conflicts
-task.analysis.hasConflictViolations
+task.analysis.has_conflict_violations
 
 // Policy conditional - time-based access
-task.isGrantPermanent == false && task.grantDuration > duration("2h")
+task.is_grant_permanent == false && task.grant_duration > duration("2h")
 
 // Policy conditional - auto-approve self-service revocations
-task.subjectUserId == task.requestorUserId
+task.subject_user_id == task.requestor_user_id
 
 // Policy conditional - route after-hours requests to security team
 task.created_at.getHours("America/New_York") < 9 ||
@@ -750,10 +703,10 @@ task.created_at.getDayOfWeek("America/New_York") == 6
 *In Policies:*
 ```go
 // Policy conditional - check for any conflicts
-task.analysis.hasConflictViolations
+task.analysis.has_conflict_violations
 
 // Policy conditional - check for specific conflict
-"conflict123" in task.analysis.conflictViolations
+"conflict123" in task.analysis.conflict_violations
 ```
 
 ### Entitlement object
@@ -772,51 +725,10 @@ entitlement.id == "entitlement123"
 entitlement.risk_level_value_id == "high"
 
 // Policy conditional - match entitlements tagged with a compliance framework
-"SOX" in entitlement.complianceFrameworks
+"SOX" in entitlement.compliance_frameworks
 
 // Policy expression - assign to users with same entitlement
-c1.directory.apps.v1.GetEntitlementMembers(entitlement.appId, entitlement.id)
-```
-
-### IP address object
-**Available in:** <Icon icon="square-check" iconType="solid"  color="#c937ae"/> Policies <Icon icon="circle-minus" iconType="solid"  color="red"/>️ Groups <Icon icon="square-check" iconType="solid"  color="#c937ae"/> Automations <Icon icon="circle-minus" iconType="solid"  color="red"/>️ Campaigns <Icon icon="circle-minus" iconType="solid"  color="red"/>️ Account provisioning  
-**Description:** Used for network-based access control and filtering  
-**Usage:** Available in policies and automations for network-based logic
-
-**Context-specific examples:**
-
-*In Policies:*
-```go
-// Policy conditional - check if IP is private
-ip.isPrivate
-
-// Policy conditional - check if IP is IPv4
-ip.is4
-```
-
-*In Automations:*
-```go
-// Automation trigger - when IP is from private network
-ip.isPrivate
-```
-
-### IP CIDR object
-**Available in:** <Icon icon="square-check" iconType="solid"  color="#c937ae"/> Policies <Icon icon="circle-minus" iconType="solid"  color="red"/>️ Groups <Icon icon="square-check" iconType="solid"  color="#c937ae"/> Automations <Icon icon="circle-minus" iconType="solid"  color="red"/>️ Campaigns <Icon icon="circle-minus" iconType="solid"  color="red"/>️ Account provisioning  
-**Description:** Used for network range-based access control and filtering  
-**Usage:** Available in policies and automations for network range checking
-
-**Context-specific examples:**
-
-*In Policies:*
-```go
-// Policy conditional - check if IP is in range
-cidr('10.1.2.0/24').contains(ip('10.1.2.5'))
-```
-
-*In Automations:*
-```go
-// Automation trigger - when IP is in specific range
-ip('10.1.2.5').within(cidr('10.1.2.0/24'))
+c1.directory.apps.v1.GetEntitlementMembers(entitlement.app_id, entitlement.id)
 ```
 
 ### Context object (ctx)
@@ -826,15 +738,16 @@ ip('10.1.2.5').within(cidr('10.1.2.0/24'))
 
 **Available fields:**
 
-*In Automation Triggers:*
+*In trigger conditions:*
 - `ctx.trigger.oldUser` / `ctx.trigger.old_user` - User state before change
 - `ctx.trigger.newUser` / `ctx.trigger.new_user` - User state after change  
 - `ctx.trigger.oldAccount` / `ctx.trigger.old_account` - Account state before change
 - `ctx.trigger.newAccount` / `ctx.trigger.new_account` - Account state after change
-- `ctx.trigger.entitlement` - Entitlement that triggered the workflow
 
 *In Workflow Steps:*
 - `ctx.trigger` - Trigger output data (structure varies by trigger type)
+- `ctx.trigger.changedAttributes` - Attributes that changed (user and account update triggers)
+- `ctx.trigger.account` / `ctx.trigger.grantFound` / `ctx.trigger.grantDeleted` - Account and grant data (grant and unused access triggers)
 - `ctx.[step_name]` - Output from each completed workflow step
 
 **Context-specific examples:**
@@ -846,17 +759,17 @@ ctx.trigger.newUser.department != ctx.trigger.oldUser.department &&
 ctx.trigger.newUser.department == "Engineering"
 
 // Trigger when account status changes to disabled
-ctx.trigger.newAccount.status.status == APP_USER_STATUS_DISABLED &&
-ctx.trigger.oldAccount.status.status == APP_USER_STATUS_ENABLED
+ctx.trigger.newAccount.status.status == Status.DISABLED &&
+ctx.trigger.oldAccount.status.status == Status.ENABLED
 ```
 
 *In automation steps:*
 ```go
-// Access trigger data
-ctx.trigger.user.email
+// Access trigger data (API JSON, camelCase keys)
+ctx.trigger.newUser.email
 
 // Template syntax for embedding in strings
-"User {{ ctx.trigger.user.display_name }} changed departments"
+"User {{ ctx.trigger.newUser.displayName }} changed departments"
 ```
 
 <Warning>
@@ -880,10 +793,10 @@ has(subject.profile.custom_field) ? subject.profile.custom_field == "value" : fa
 Directory functions (`c1.directory.*`) perform I/O operations. Place them after simpler conditions when possible:
 ```go
 // Good: Check fast conditions first
-subject.department == "Engineering" && c1.directory.users.v1.FindByEmail(subject.email)
+subject.department == "Engineering" && c1.directory.users.v1.FindByEmail(subject.email).id != ""
 
 // Less optimal: I/O operation runs for all evaluations
-c1.directory.users.v1.FindByEmail(subject.email) && subject.department == "Engineering"
+c1.directory.users.v1.FindByEmail(subject.email).id != "" && subject.department == "Engineering"
 ```
 
 ### Function memoization

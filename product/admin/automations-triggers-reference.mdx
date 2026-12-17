@@ -16,9 +16,9 @@ Use this option to create an automation that only runs when you manually execute
 
 **Available data.** What's available in `ctx.trigger` depends on how the automation was started:
 
-- **Manual execution**: `ctx.trigger.user_id` contains the subject user selected at execution time.
-- **Run automation step**: The full JSON context passed by the parent automation is available in `ctx.trigger`.
-- **Requestable automation**: Form field values submitted with the request are available in `ctx.trigger.form_fields`.
+- **Manual execution**: `ctx.trigger` contains the context supplied when the automation is run. If that context includes `newUser` or `newAccount`, C1 uses it to resolve the subject user.
+- **Run automation step**: The JSON context passed by the parent automation is available in `ctx.trigger`. Each key you pass becomes a key under `ctx.trigger`. The child also receives the parent's trigger data, such as `ctx.trigger.newUser`.
+- **Requestable automation**: See [Requestable automation triggers](#requestable-automation-triggers).
 
 See [workflow expressions](/product/admin/expressions-workflows).
 
@@ -32,7 +32,7 @@ Use this trigger to respond when a user attribute changes in C1. You can monitor
 
 **Optional fields:** Conditional expression
 
-**Available data.** Populates `ctx.trigger.oldUser` (User object with previous values), `ctx.trigger.newUser` (User object with new values), and `ctx.trigger.user_id`. Use `ctx.trigger.oldUser` and `ctx.trigger.newUser` to detect state transitions, for example: `ctx.trigger.oldUser.department != ctx.trigger.newUser.department`
+**Available data.** Populates `ctx.trigger.oldUser` (User object with previous values), `ctx.trigger.newUser` (User object with new values), and `ctx.trigger.changedAttributes`. Use `ctx.trigger.oldUser` and `ctx.trigger.newUser` to detect state transitions, for example: `ctx.trigger.oldUser.department != ctx.trigger.newUser.department`
 
 **Example:** Trigger on a change to a user's employment status
 
@@ -44,7 +44,7 @@ Use this trigger to respond when a new account is created in a specified applica
 
 **Optional fields:** Conditional expression
 
-**Available data.** Populates `ctx.trigger.newAccount` (AppUser object), `ctx.trigger.app_id`, and `ctx.trigger.user_id` (the owning user). See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** Populates `ctx.trigger.newAccount` (AppUser object). Read the app ID from `ctx.trigger.newAccount.appId` and the owning user's ID from `ctx.trigger.newAccount.identityUserId`. The owning user's ID is empty when the account isn't linked to a C1 user. See [workflow expressions](/product/admin/expressions-workflows).
 
 **Example:** Trigger on the creation of a new GitHub account
 
@@ -56,7 +56,7 @@ Use this trigger to respond when an account attribute changes in a connected app
 
 **Optional fields:** Conditional expression
 
-**Available data.** Populates `ctx.trigger.oldAccount` (AppUser object with previous values), `ctx.trigger.newAccount` (AppUser object with new values), `ctx.trigger.app_id`, and `ctx.trigger.user_id`. Use the old and new values to detect changes: `ctx.trigger.oldAccount.status.status != ctx.trigger.newAccount.status.status`. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** Populates `ctx.trigger.oldAccount` (AppUser object with previous values), `ctx.trigger.newAccount` (AppUser object with new values), and `ctx.trigger.changedAttributes`. Use the old and new values to detect changes: `ctx.trigger.oldAccount.status.status != ctx.trigger.newAccount.status.status`. See [workflow expressions](/product/admin/expressions-workflows).
 
 **Example:** Trigger on a change to the email address associated with an Okta account
 
@@ -70,6 +70,8 @@ Use this trigger to identify when a user hasn't logged into their app account fo
 
 **Cold start behavior:** Sets whether app accounts that meet the unused access condition when you first enable the automation will immediately have the automation's actions performed, or if the automation should proceed only after a delay. During the delay, you could alert impacted users that their access will be removed if unused.
 
+**Available data.** Populates `ctx.trigger.account` (AppUser object for the unused account). Read the app ID from `ctx.trigger.account.appId`.
+
 **Example:** Trigger when a user hasn't logged into GitHub for 45 days
 
 ### User created
@@ -80,7 +82,7 @@ Use this trigger to respond when a new user is created in C1, typically through 
 
 **Optional fields:** Conditional expression
 
-**Available data.** Populates `ctx.trigger.user` (full User object) and `ctx.trigger.user_id`. See [workflow expressions](/product/admin/expressions-workflows) for field details.
+**Available data.** Populates `ctx.trigger.newUser` (full User object), plus `ctx.trigger.oldUser` (empty) and `ctx.trigger.changedAttributes`. See [workflow expressions](/product/admin/expressions-workflows) for field details.
 
 **Example:** Trigger when a new user is created
 
@@ -90,7 +92,7 @@ Use this trigger to respond when a new access grant is discovered in your enviro
 
 **Required fields:** Account type, entitlements or app name, grant source, grant type, grant origin
 
-**Available data.** Populates `ctx.trigger.entitlement`, `ctx.trigger.app_id`, and `ctx.trigger.user_id`. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** Populates `ctx.trigger.grantFound` and `ctx.trigger.account` (AppUser object). `grantFound` includes `appId`, `appUserId`, `appEntitlementId`, `appEntitlementDisplayName`, `appResourceDisplayName`, `appDisplayName`, `appUserDisplayName`, and `createdAt`. See [workflow expressions](/product/admin/expressions-workflows).
 
 #### Configuration details
 
@@ -112,7 +114,7 @@ Use this trigger to respond when an access grant is removed from a user's accoun
 
 **Required fields:** Account type, entitlements or app name, grant source, grant type, grant origin
 
-**Available data.** Same fields as Grant found: `ctx.trigger.entitlement`, `ctx.trigger.app_id`, and `ctx.trigger.user_id`. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** Populates `ctx.trigger.grantDeleted` and `ctx.trigger.account` (AppUser object). `grantDeleted` has the same fields as `grantFound` on the Grant found trigger. See [workflow expressions](/product/admin/expressions-workflows).
 
 **Example:** Trigger when a user loses access to their Google Workspace account
 
@@ -122,13 +124,13 @@ Use this trigger to let external systems initiate C1 automations by sending webh
 
 **Required fields:** Authentication method (HMAC or JWT)
 
-**Available data.** The webhook payload sent by the external system is available in `ctx.trigger` as a structured JSON object. Unlike other triggers, the subject user is not automatically resolved — you'll need a subsequent step to look up the user from the payload data. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** The JSON body of the webhook request becomes `ctx.trigger`, and each top-level key in the body is a key under `ctx.trigger`. Request headers and the sender's IP address are not part of `ctx.trigger`. Unlike other triggers, the subject user is not automatically resolved — you'll need a subsequent step to look up the user from the payload data. See [workflow expressions](/product/admin/expressions-workflows).
 
 **Example:** Trigger when an employee's status changes to Inactive in Workday
 
 For detailed setup instructions, authentication options, code examples, and troubleshooting, see [Inbound webhooks](/product/admin/webhooks-inbound).
 
-### Schedule (system)
+### Schedule
 
 Use this trigger to run an automation on a recurring schedule without targeting any users. Unlike the per-user and per-app-user schedule triggers, this trigger fires once per interval regardless of your user or account population, which makes it useful for periodic reports, data syncs, or orchestration tasks that don't act on a specific subject user.
 
@@ -136,7 +138,7 @@ Use this trigger to run an automation on a recurring schedule without targeting 
 
 **Optional fields:** Start time
 
-**Available data.** `ctx.trigger` is populated with the schedule context but does not include a subject user — `ctx.trigger.user_id` is not set. If your automation needs to act on specific users, you'll need a subsequent step (for example, a query or search step) to resolve them. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** `ctx.trigger` is empty. It does not include a subject user. If your automation needs to act on specific users, you'll need a subsequent step (for example, a query or search step) to resolve them. See [workflow expressions](/product/admin/expressions-workflows).
 
 #### Configuration details
 
@@ -149,7 +151,7 @@ Use this trigger to run an automation on a recurring schedule without targeting 
 **Example:** Run a nightly report automation at 2:00 AM to export access data to an external system
 
 <Tip>
-**Schedule (system) vs. Schedule for user and Schedule for app user.** Schedule (system) fires once per interval with no subject user. Schedule for user and Schedule for app user fire once per matching user or app user per interval. If your automation doesn't need a per-user subject (for example, it sends a digest, runs a sync, or triggers another automation), use Schedule (system).
+**Schedule vs. Schedule for user and Schedule for app user.** Schedule fires once per interval with no subject user. Schedule for user and Schedule for app user fire once per matching user or app user per interval. If your automation doesn't need a per-user subject (for example, it sends a digest, runs a sync, or triggers another automation), use Schedule.
 </Tip>
 
 ### Schedule for user
@@ -158,7 +160,7 @@ Use this trigger to run the automation on a schedule for specified users. You ca
 
 **Required fields:** Schedule frequency, target users
 
-**Available data.** Each execution populates `ctx.trigger.user_id` and `ctx.trigger.user` for the specific user being processed. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** Each execution populates `ctx.trigger.newUser` for the specific user being processed. See [workflow expressions](/product/admin/expressions-workflows).
 
 #### Configuration details
 
@@ -174,7 +176,7 @@ Use this trigger to run the automation on a schedule for users of a specific app
 
 **Required fields:** Schedule frequency, app name, target app users
 
-**Available data.** Each execution populates `ctx.trigger.user_id`, `ctx.trigger.app_id`, and account data for the specific app user being processed. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** Each execution populates `ctx.trigger.newAccount` for the specific app user being processed. See [workflow expressions](/product/admin/expressions-workflows).
 
 #### Configuration details
 
@@ -192,7 +194,7 @@ When you configure an automation as requestable, it can't have other trigger typ
 
 For more information about configuring requestable automations, including how to set up request forms, approval policies, and audience scoping, see [Requestable automations](/product/admin/automation-actions).
 
-**Available data.** In addition to the standard On Demand context, requestable automations populate `ctx.trigger.form_fields` with the values submitted in the request form. For example, if the form has a "justification" text field, access it as `ctx.trigger.form_fields.justification`. See [workflow expressions](/product/admin/expressions-workflows).
+**Available data.** In addition to the standard On Demand context, requestable automations populate `ctx.trigger.requestData` with the values submitted in the request form, `ctx.trigger.requestorInformation` (`id`, `email`, and `requestorName` of the requestor), and `ctx.trigger.taskId` (the ID of the request task). The `requestData` and `requestorInformation` keys are set only when the request has form values and a known requestor. For example, if the form has a "justification" text field, access it as `ctx.trigger.requestData.justification`. See [workflow expressions](/product/admin/expressions-workflows).
 
 ## Subject user by trigger type
 
@@ -201,7 +203,7 @@ Every automation has a **subject user**: the person the automation is acting on.
 | Trigger | Subject User | How Determined |
 |---|---|---|
 | On demand | Selected at execution time | Manual selection in UI, or passed via API/Run Automation step |
-| User created | The newly created user | `ctx.trigger.user` |
+| User created | The newly created user | `ctx.trigger.newUser` |
 | User updated | The user whose attributes changed | `ctx.trigger.newUser` |
 | Account created | The user who owns the account | Resolved from account-to-user mapping |
 | Account updated | The user who owns the account | Resolved from account-to-user mapping |
@@ -209,7 +211,7 @@ Every automation has a **subject user**: the person the automation is acting on.
 | Grant found | The user who received the grant | Resolved from grant-to-user mapping |
 | Grant deleted | The user who lost the grant | Resolved from grant-to-user mapping |
 | Incoming webhook | Depends on automation configuration | Must be resolved from webhook payload data in a subsequent step |
-| Schedule (system) | None | No subject user; resolve from automation logic if needed |
+| Schedule | None | No subject user; resolve from automation logic if needed |
 | Schedule for user | Each user matching the schedule criteria | Automation runs once per matching user |
 | Schedule for app user | Each app user matching the criteria | Automation runs once per matching app user |
 
