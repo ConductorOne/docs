@@ -468,7 +468,7 @@ These fields are used in the majority of condition expressions:
 | `subject.manager_id` | string | User's manager ID | `subject.manager_id != ""` | Check if user has manager |
 
 <Note>
-`subject.manager_id` holds the manager's user ID. Use it to check whether a user has a manager, or look the manager up with `c1.directory.users.v1.GetByID(subject.manager_id)`. To get a user's managers as a list, use `c1.directory.users.v1.GetManagers(subject)`. There is no `subject.manager` field.
+`subject.manager_id` holds the manager's user ID. Use it to check whether a user has a manager, or look the manager up with `c1.directory.users.v1.GetByID(subject.manager_id)`. `GetByID` returns an error for an empty or unknown ID, so check first: `has(subject.manager_id) ? c1.directory.users.v1.GetByID(subject.manager_id).email : ""`. To get a user's managers as a list, use `c1.directory.users.v1.GetManagers(subject)`. There is no `subject.manager` field.
 </Note>
 
 #### Organizational fields
@@ -488,13 +488,15 @@ Employment type is free text that C1 copies as is from your directory's Employme
 | Field | Data type | Description | Example usage | Common use cases |
 | :--- | :--- | :--- | :--- | :--- |
 | `subject.directory_status` | enum | Directory sync status | `subject.directory_status == UserStatus.ENABLED` | Directory health checks |
-| `subject.profile` | map[string]interface{} | Profile attributes | `subject.profile.department == "IT"` | Custom profile data access |
-| `subject.attributes.<CUSTOM_USER_ATTRIBUTE>` | varies | Custom user attributes | `subject.attributes.contractor == "true"` | Custom business logic |
+| `subject.profile` | map[string]interface{} | Profile attributes | `has(subject.profile.department) && subject.profile.department == "IT"` | Custom profile data access |
+| `subject.attributes.<CUSTOM_USER_ATTRIBUTE>` | varies | Custom user attributes | `has(subject.attributes.contractor) && subject.attributes.contractor == "true"` | Custom business logic |
 
 <Tip>
 **Use custom user attributes.** 
 
 You can write condition expressions that leverage the custom user attributes you've set up in C1. Any [custom user attribute](/product/admin/attributes) can be passed in to the `subject.attributes.<CUSTOM USER ATTRIBUTE>` property and used in your condition expressions. 
+
+Guard optional data: an expression that reads a profile key or attribute that a user doesn't have errors or falls back instead of evaluating, so test with `has()` first, as in the examples above.
 </Tip>
 
 ### User object
@@ -513,7 +515,7 @@ A user has the fields below. In a CEL expression, `subject` is the current user,
 | `subject.directory_status` | UserStatus enum | Directory sync status | `subject.directory_status == UserStatus.ENABLED` | Directory health checks |
 | `subject.employment_type` | string | Employment type | `subject.employment_type == "Full-Time"` | Employment status filtering |
 | `subject.employment_status` | string | Employment status | `subject.employment_status == "Active"` | Active employee verification |
-| `subject.profile` | JSON | Profile attributes | `subject.profile.department == "IT"` | Custom profile data access |
+| `subject.profile` | JSON | Profile attributes | `has(subject.profile.department) && subject.profile.department == "IT"` | Custom profile data access |
 
 ### Task object
 
@@ -631,8 +633,8 @@ subject.status == UserStatus.DISABLED
 
 *In Account provisioning:*
 ```go
-// Data mapping - use user's first name
-subject.attributes.firstName
+// Data mapping - use user's first name, or an empty value if it isn't set
+has(subject.attributes.firstName) ? subject.attributes.firstName : ""
 ```
 
 ### User object
