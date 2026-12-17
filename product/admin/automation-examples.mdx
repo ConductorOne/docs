@@ -21,7 +21,7 @@ For reference details, see the [triggers reference](/product/admin/automations-t
 | Component | Configuration |
 |---|---|
 | Trigger | User Created |
-| Condition | `subject.employmentType == "FULL_TIME" && subject.status == "ENABLED"` |
+| Condition | `subject.employmentType == "FULL_TIME" && subject.status == UserStatus.ENABLED` |
 | Step 1 | Grant Entitlements -- baseline apps |
 | Step 2 | Create Account -- department-specific tool |
 | Step 3 | Send Slack Message -- notify #new-hires channel |
@@ -33,7 +33,7 @@ For reference details, see the [triggers reference](/product/admin/automations-t
 
 2. Add a trigger condition to scope to full-time employees:
 ```go
-subject.employmentType == "FULL_TIME" && subject.status == "ENABLED"
+subject.employmentType == "FULL_TIME" && subject.status == UserStatus.ENABLED
 ```
    This prevents the automation from firing for contractors, service accounts, or users created in a disabled state.
 
@@ -68,8 +68,8 @@ Create a copy of this automation with an **On Demand** trigger. Run it manually,
 
 | Component | Configuration |
 |---|---|
-| Trigger | User Updated (attribute: status) |
-| Condition | `ctx.trigger.oldUser.status == "ENABLED" && ctx.trigger.newUser.status == "DISABLED"` |
+| Trigger | User Updated (attribute: directoryStatus) |
+| Condition | `ctx.trigger.oldUser.status == UserStatus.ENABLED && ctx.trigger.newUser.status == UserStatus.DISABLED` |
 | Step 1 | Revoke Entitlements -- all except compliance-required access |
 | Step 2 | Modify User Status -- set to Disabled |
 | Step 3 | Create Campaign -- review any remaining access |
@@ -77,13 +77,15 @@ Create a copy of this automation with an **On Demand** trigger. Run it manually,
 
 ### Setup
 
-1. Create a new automation and select the **User Updated** trigger. Set the monitored attribute to **status**.
+1. Create a new automation and select the **User Updated** trigger. Set the monitored attribute to **directoryStatus**.
 
 2. Add a trigger condition that detects the transition from enabled to disabled:
 ```go
-ctx.trigger.oldUser.status == "ENABLED" && ctx.trigger.newUser.status == "DISABLED"
+ctx.trigger.oldUser.status == UserStatus.ENABLED && ctx.trigger.newUser.status == UserStatus.DISABLED
 ```
-   This is important: checking only `newUser.status == "DISABLED"` would also fire if other attributes change on an already-disabled user. Using both oldUser and newUser ensures you only catch the actual status transition.
+   `status` is an enum, so compare it with `UserStatus.ENABLED` and `UserStatus.DISABLED`, not with strings. C1 rejects a condition that compares it with a string when you publish the automation.
+
+   This is important: checking only `newUser.status == UserStatus.DISABLED` would also fire if other attributes change on an already-disabled user. Using both oldUser and newUser ensures you only catch the actual status transition.
 
 3. Add a **Revoke Entitlements** step. Set it to revoke all entitlements for the subject user. Use the **Entitlements to exclude** field to preserve any compliance-required archival access (for example, email archive, document retention).
 
