@@ -22,7 +22,7 @@ Alerts stakeholders about important events via email.
 
 | Field | Required | CEL | Notes |
 |---|---|---|---|
-| Recipient | Yes | Yes | User expression or email address. Supports `{{ ctx.trigger.user.email }}` |
+| Recipient | Yes | Yes | User expression or email address. Supports `{{ ctx.trigger.newUser.email }}` |
 | Email title | Yes | Yes | Displayed as the sender name |
 | Email subject | Yes | Yes | |
 | Email message | Yes | Yes | Rich text. Supports template variables |
@@ -171,8 +171,8 @@ The optional **Context** field lets you pass data from the current automation to
 
 ```json
 {
-  "user_email": "{{ ctx.trigger.user.email }}",
-  "department": "{{ ctx.trigger.newUser.department }}",
+  "user_email": "{{ ctx.trigger.newUser.email }}",
+  "department": "{{ has(ctx.trigger.newUser.department) ? ctx.trigger.newUser.department : '' }}",
   "source_automation": "offboarding-v2"
 }
 ```
@@ -219,9 +219,9 @@ The webhook sends an HTTP POST to the configured URL with the JSON payload as th
 ```json
 {
   "ticket_type": "deprovision",
-  "user_email": "{{ ctx.trigger.user.email }}",
+  "user_email": "{{ ctx.trigger.newUser.email }}",
   "apps_to_revoke": "{{ ctx.lookup_step.app_list }}",
-  "requested_by": "{{ ctx.trigger.user_id }}"
+  "requested_by": "{{ ctx.trigger.newUser.id }}"
 }
 ```
 
@@ -315,8 +315,8 @@ Executes a [C1 Function](/product/admin/functions) with specified input paramete
 Function input parameters are defined by the Function's code. Use CEL expressions to pass dynamic values:
 
 ```go
-ctx.trigger.user.email        // pass the trigger user's email
-ctx.trigger.form_fields.env   // pass a requestable automation form value
+ctx.trigger.newUser.email        // pass the trigger user's email
+ctx.trigger.requestData.env      // pass a requestable automation form value
 ctx.prev_step.some_field      // pass output from a previous step
 ```
 
@@ -368,7 +368,7 @@ Apply a credential to a user's account in a connected application.
 | Field | Required | CEL | Notes |
 |---|---|---|---|
 | Connector | Yes | No | Only connectors that support credential actions appear in the picker. |
-| Target account | Yes | Yes | The account to set the credential on. Accepts `ctx.trigger.app_user_id` or a CEL expression resolving to a C1 app user ID. For new accounts, pass the output of the Create account step. |
+| Target account | Yes | Yes | The account to set the credential on. Accepts `ctx.trigger.newAccount.id` (on account triggers) or a CEL expression resolving to a C1 app user ID. For new accounts, pass the output of the Create account step. |
 | Credential | Yes | No | Reference to the Generate password step output: `ctx.{generate_step_name}.credential_ref`. |
 
 **Error behavior:** Fails if the target account can't be resolved, the account isn't connected to the selected connector, or the connector is offline. Check the connector's sync status on the application page if this step fails.
@@ -383,7 +383,7 @@ Store a generated credential in a C1 vault and optionally deliver it to a recipi
 |---|---|---|---|
 | Credential | Yes | No | Reference to the Generate password step output: `ctx.{generate_step_name}.credential_ref`. |
 | Vault type | Yes | No | **Paper Vault**: one-time secret link, self-destructs after N views or a time window. **App Vault**: persistent, entitlement-bound storage accessible via VaultOpenerService. |
-| Recipient | Yes | Yes | One or more recipients. For Paper Vault, specify multiple SSO users or multiple email addresses. For App Vault, specify a single C1 user ID. Accepts a CEL expression — use `ctx.trigger.user.manager_id` to deliver to the subject user's manager. |
+| Recipient | Yes | Yes | One or more recipients. For Paper Vault, specify multiple SSO users or multiple email addresses. For App Vault, specify a single C1 user ID. Accepts a CEL expression — on triggers that provide `newUser`, use `ctx.trigger.newUser.managerIds[0]` to deliver to the subject user's manager. Check `has(ctx.trigger.newUser.managerIds) && size(ctx.trigger.newUser.managerIds) > 0` first, because a user can have no manager. |
 | Auth type | Yes (Paper Vault) | No | How recipients authenticate to retrieve the secret. Options: SSO Internal, Email verified. |
 | Expiry | No (Paper Vault) | No | How long the secret is available before auto-expiration. Default: 72 hours. |
 | Max views | No (Paper Vault) | No | Number of times the secret can be viewed before it self-destructs. Default: 1. |
