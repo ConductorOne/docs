@@ -71,7 +71,7 @@ subject.email.endsWith('@company.com') && account.app_user_type == AppUserType.S
 c1.directory.users.v1.FindByEmail(subject.manager)
 
 // Route to manager's manager (skip-level)
-// DANGER: Returns [] if user has no manager - step silently skipped
+// DANGER: Returns [] if user has no manager - the step needs a fallback
 c1.directory.users.v1.GetManagers(c1.directory.users.v1.FindByEmail(subject.manager))
 
 // Route to user's manager AND skip-level manager
@@ -80,7 +80,7 @@ c1.directory.users.v1.GetManagers(c1.directory.users.v1.FindByEmail(subject.mana
 ```
 
 <Warning>
-**Manager lookups can return empty results.** When `GetManagers` returns `[]` in an approver expression, the approval step is silently skipped. Always add fallback approvers - see [Approver selection patterns](#approver-selection-patterns) below.
+**Manager lookups can return empty results.** When `GetManagers` returns `[]` in an approver expression, C1 assigns the step to the configured fallback, or to Super Administrators if none is set. The audit log records the reassignment. Always add fallback approvers - see [Approver selection patterns](#approver-selection-patterns) below.
 </Warning>
 
 ### Access conflict detection
@@ -604,14 +604,14 @@ time.try_parse(subject.profile.hire_date, TimeFormat.DATE, now()) <= now()
 
 ## Approver selection patterns
 
-These patterns are for **policy step approvers** - expressions that return one or more users. The critical rule: always include fallback approvers to prevent steps from being silently skipped.
+These patterns are for **policy step approvers** - expressions that return one or more users. The critical rule: always include fallback approvers so a step doesn't fall back to Super Administrators.
 
 ### Why fallbacks matter
 
-When an approver expression returns an empty list `[]`, the approval step is **silently skipped** rather than failing. This can inadvertently auto-approve requests that should have been reviewed.
+When an approver expression returns an empty list `[]`, C1 doesn't skip the step. It assigns the step to the configured fallback, or to Super Administrators if none is set, and records the reassignment in the audit log. Without a fallback, approvals land on administrators instead of the people you intended.
 
 ```go
-// DANGER: Returns [] if user has no manager - step skipped entirely
+// DANGER: Returns [] if user has no manager - no approver is identified
 c1.directory.users.v1.GetManagers(subject)
 
 // SAFE: Falls back to app owners if no manager

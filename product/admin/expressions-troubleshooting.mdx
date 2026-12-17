@@ -102,14 +102,14 @@ c1.directory.users.v1.FindByEmail("alice@company.com").department == "Engineerin
 
 These problems don't show errors when you save - they only appear when the expression runs against real data.
 
-### Empty list causes step skip
+### Empty list reassigns the step
 
-**Symptom:** Policy step is skipped unexpectedly.
+**Symptom:** A policy step is assigned to Super Administrators, or to the policy's fallback, instead of the approver you expected. The audit log says the approvers "could not be identified" and the task was reassigned.
 
 **Cause:** Approver expression returned an empty list `[]`.
 
 ```go
-// DANGER: Returns [] if user has no manager -> step is SKIPPED, not failed
+// DANGER: Returns [] if user has no manager -> step is reassigned, not skipped
 c1.directory.users.v1.GetManagers(subject)
 ```
 
@@ -122,7 +122,7 @@ size(c1.directory.users.v1.GetManagers(subject)) > 0
 ```
 
 <Warning>
-This is the most common source of unexpected behavior in policy expressions. An empty approver list doesn't fail - it silently skips the step entirely.
+This is the most common source of unexpected behavior in policy expressions. An empty approver list doesn't fail and doesn't skip the step - C1 reassigns it to the configured fallback, or to Super Administrators if none is set.
 </Warning>
 
 ---
@@ -275,7 +275,7 @@ a && b  // Now combine
 
 | Behavior | Cause | Solution |
 |:---------|:------|:---------|
-| Step skipped | Approver expression returned `[]` | Add fallback approvers |
+| Step reassigned to administrators | Approver expression returned `[]` | Add fallback approvers |
 | Always false | Field is empty or missing | Use `has()` to check first |
 | Index error | Accessing element in empty list | Check `size() > 0` first |
 | Function error | User or resource not found | Verify IDs/emails before deploying |
@@ -311,7 +311,7 @@ subject.department == "Engineering" && subject.jobTitle.contains("Manager")
 ### Always use fallbacks for approvers
 
 ```go
-// Always have a fallback so steps don't get skipped
+// Always have a fallback so steps don't get reassigned to administrators
 size(managers) > 0 ? managers : appOwners
 ```
 
