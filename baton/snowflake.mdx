@@ -1,8 +1,8 @@
 ---
 title: Set up a Snowflake connector
 og:title: Set up a Snowflake connector - C1 docs
-og:description: Integrate your Snowflake instance with C1 to run user access reviews, enable just-in-time access requests, and easily provision and deprovision access.
-description: C1 provides identity governance for Snowflake. Integrate your Snowflake instance with C1 to run user access reviews (UARs) and enable just-in-time access requests.
+og:description: C1 provides identity governance and just-in-time provisioning for Snowflake. Integrate your Snowflake instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access.
+description: C1 provides identity governance and just-in-time provisioning for Snowflake. Integrate your Snowflake instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access.
 sidebarTitle: Snowflake
 ---
 
@@ -24,7 +24,7 @@ sidebarTitle: Snowflake
 | Programmatic access tokens | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
 | Licenses | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | |
 
-The Snowflake connector supports [account provisioning](/product/admin/account-provisioning).
+The Snowflake connector supports [automatic account provisioning and deprovisioning](/product/admin/account-provisioning).
 
 ### Account credential options
 
@@ -110,6 +110,45 @@ This restriction stays hidden when the service account keeps Snowflake's default
 **`enable_user` does not clear an account lockout.** Snowflake can independently lock a user out after repeated failed logins (tracked via `SNOWFLAKE_LOCK`/`MINS_TO_UNLOCK`), separately from the `DISABLED` property these actions toggle. `enable_user` only clears `DISABLED` - a locked-out user stays locked, and the C1 resource still reports a disabled status (`details: "locked"`) until an administrator clears the lockout directly in Snowflake.
 </Note>
 
+### Provision access to a database
+
+The connector syncs databases but does not grant access to them directly. A request for a database's `owns` entitlement fails with `resource type database does not have provisioner configured` until you delegate it to an account role that the connector can grant.
+
+To give users access to a database through C1:
+
+<Steps>
+<Step>
+In C1, open the Snowflake app's **Resources** tab, select **Database**, and open the database's `owns` entitlement.
+</Step>
+<Step>
+On the **Details** tab, under **Access management**, click **Edit** next to **Grant access**.
+</Step>
+<Step>
+Set the step type to **Delegated**.
+</Step>
+<Step>
+Select the Snowflake app as the **App**, and the `assigned` entitlement of the account role that owns the database as the **App entitlement**.
+</Step>
+<Step>
+Click **Save**.
+</Step>
+<Step>
+Repeat these steps for **Revoke access**, delegating to the same `assigned` entitlement.
+</Step>
+</Steps>
+
+A request for the database now grants the owner role to the user with `GRANT ROLE`. After the next sync, C1 lists the user on the database's `owns` entitlement, inherited from the role.
+
+<Note>
+**Delegate to the role that owns the database.** If you delegate to a role that doesn't own the database, Snowflake grants the role and the request completes, but the user never appears on the database's `owns` entitlement.
+
+**Revoking database access revokes the whole role.** The revoke runs `REVOKE ROLE`, so the user also loses every other privilege that role carries, including access to other databases the role owns. To scope access to one database, use a dedicated role that owns only that database.
+
+**The database must be owned by a custom role the connector's role can see.** For a database owned by a system role such as `SYSADMIN` or `ACCOUNTADMIN`, or by any role the connector's role cannot list, the connector syncs no owner, so delegated requests complete but access never appears on the database's `owns` entitlement. Transfer ownership to a dedicated role first, for example `GRANT OWNERSHIP ON DATABASE <db> TO ROLE <role> COPY CURRENT GRANTS;`, and delegate to that role.
+
+The connector's role needs ownership of the account role, or `MANAGE GRANTS` on the account, to grant and revoke it.
+</Note>
+
 ## Gather Snowflake credentials 
 
 Configuring the connector requires you to pass in credentials generated in Snowflake. Gather these credentials before you move on. 
@@ -172,7 +211,9 @@ Carefully save the private key.
 
 <Steps>
 <Step>
-Find your account identifier by navigating in the Snowflake console to your account, selecting your user, and finding the alphanumeric code listed under **Locator**. 
+Find your account identifier by navigating in the Snowflake console to your account, selecting your user, and finding the alphanumeric code listed under **Locator**.
+
+If you use the organization and account name instead of the locator, join them with a hyphen: `<orgname>-<accountname>`. The period form (`<orgname>.<accountname>`) fails authentication with `JWT token is invalid`.
 </Step>
 </Steps>
 
@@ -376,6 +417,8 @@ Check that the connector data uploaded correctly. In C1, click **Apps**. On the 
 ### 4xx errors
 
 If you're seeing a `422 unprocessable entity` or `401 unauthorized` error in the logs, make sure that your service account has the `DEFAULT_WAREHOUSE`property, and that you've correctly looked up your Snowflake account identifier. 
+
+If the logs show `401: JWT token is invalid` and the connector stays in **Syncing**, check the format of the account identifier. Use the locator or the hyphenated `<orgname>-<accountname>` form, not `<orgname>.<accountname>`.
 
 ### Warning that last-used dates are unavailable
 
