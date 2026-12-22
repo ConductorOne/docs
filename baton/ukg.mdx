@@ -10,12 +10,30 @@ sidebarTitle: UKG
 
 | Resource     | Sync | Provision |
 | :----------- | :--- | :-------- |
-| Accounts     | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>   |           |       
-| Roles     | <Icon icon="square-check" iconType="solid"  color="#c937ae"/>    |   |
+| Accounts     | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | |
+| Roles | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | |
+
+The connector has two authentication methods: **Web Services (REST)** reads UKG's Web Services API, and **Reports as a Service (RaaS)** reads reports prepared by your UKG administrator. Both methods are read-only and sync users, roles and who holds them.
+
+<Warning>
+RaaS is available only on a self-hosted connector. The cloud-hosted UKG connector uses Web Services (REST) and has no RaaS settings.
+</Warning>
+
+RaaS needs the **Employee Report Path**. The **Role Report Path** is optional; without it RaaS syncs no roles, so leave it empty if you do not want roles.
+
+C1 does not sync roles that UKG marks as terminated default roles, so the role count in C1 can be lower than the count in UKG.
 
 <Note>
-An employee in UKG Pro can have one employment record per company they've ever been assigned to (for example, a stale record at a former or vendor company alongside a current record at their real employer). C1 considers an account **enabled** if **any** of the employee's employment records is non-terminated, not just their most recent or first-listed one — an employee who is active at one company is synced as enabled even if they also have older, terminated records at other companies.
+An employee in UKG Pro can have one employment record per company. C1 considers an account **enabled** if any employment record is non-terminated. An employee whose records are all terminated is disabled. An employee with no employment records takes the status on the employee record.
+
+REST reads that rule from employment details. RaaS reads it from the rows in the employee report. The report must include every employment row you intend to manage. Profile fields come from one employment record. With more than one company, those fields can show a former assignment while the status shows the current one.
 </Note>
+
+## Understanding person details in UKG
+
+**Include Person Details on Sync** adds the person ID, preferred name and alternate email to each account's profile. The setting is off by default, and turning it on requires the **Employee Person Details** Web Service permission on the service account: without that permission UKG answers the endpoint with a 403 and the account sync fails.
+
+When an employee has no person record in UKG, the connector leaves those three fields off that account's profile rather than syncing them as empty values, and the sync completes normally.
 
 ## Gather UKG credentials 
 
@@ -49,12 +67,14 @@ Give the new service account a name such as "C1 integration" and enter the email
 Click to enable the **Generate New Password** checkbox.
 </Step>
 <Step>
-Give the service account the **View** role on the following web services:
+For Web Services (REST), give the service account the **View** role on the following web services:
 
    - **Employee Export** — required to sync accounts (`GET /personnel/v1/employee-changes`)
    - **Personnel Integration** — required to sync accounts and roles (`GET /personnel/v1/employment-details`, `GET /personnel/v1/user-profile-details`)
    - **Company Configuration Integration** — required to sync roles (`GET /configuration/v1/roles`)
-   - **Employee Person Details** (optional — required only if you enable the connector's **Include Person Details on Sync** setting, to sync preferred name and alternate email onto account profiles) (`GET /personnel/v1/person-details/{employeeId}`)
+   - **Employee Person Details** (optional — required only if you enable **Include Person Details on Sync**) (`GET /personnel/v1/person-details/{employeeId}`)
+
+For RaaS, ask your UKG administrator to enable BI service access and permission to run the reports described below. The connector does not call these personnel or configuration Web Services with RaaS credentials. Confirm the account's actual report and data access in your tenant. Choosing RaaS does not itself restrict the account's UKG permissions.
 </Step>
 <Step>
 Scroll to the top of the page and click **Save**.
@@ -76,6 +96,53 @@ Use the UKG search bar to navigate to the **Web Services** page.
 Save the service endpoint. 
 </Step>
 </Steps>
+
+### Prepare RaaS reports
+
+Skip this section when using Web Services (REST).
+
+<Steps>
+<Step>
+Obtain the service account's **User API Key** from **Service Account Administration**, in addition to the Customer API key, username, and password. Ask your UKG administrator to submit a service case through the **Customer Success Portal** to enable BI access for the service account, and configure access to the reports.
+
+<Note>
+UKG states that service accounts cannot read Time Management or Recruitment report data; those reports need a UKG Pro Web User account instead. If the access you want to review lives in either area, confirm which account type your reports require before configuring the connector.
+</Note>
+</Step>
+<Step>
+Create an employee report with the following column names. Reports must have a header row and run without prompting for parameters. The connector requests pipe-delimited output, so a value that contains a comma stays in its own column; do not add quoting of your own. Leave out columns whose values can contain line breaks, such as free-text comments: a value that spans lines fails the sync, because it cannot be told apart from rows merged by a stray quote.
+
+| Required columns | Optional columns |
+| :--- | :--- |
+| `Employee Number`, `First Name`, `Last Name`, `Employment Status Code` or `Employee Status` | `Email Address`, `Preferred First Name`, `Job Title`, `Job`, `Job Code`, `Company`, `Company Name`, `Company Code`, `Last Hire`, `Supervisor Employee Number`, `Division Code`, `Division Description`, `Function Code`, `Function Description`, `Cost Center Code`, `Cost Center Description` |
+
+`Employee Number` is the user ID in C1. It must not change between syncs. A row with a blank `Employee Number` is skipped and logged as a warning. An `Employee Id` column is not used. `Employment Status Code` is `employeeStatusCode` from employment details and wins over an `Employee Status` label. `T`, `TERM`, and `TERMINATED` mean terminated, ignoring case and surrounding whitespace. Any other value, including a leave code or a blank cell, stays enabled. `Job Code`, `Company Code`, `Last Hire`, and `Preferred First Name` fill `primaryJobCode`, `companyCode`, `lastHireDate`, and `preferredName`. `Division Code`, `Division Description`, `Function Code`, `Function Description`, `Cost Center Code`, and `Cost Center Description` fill `divisionCode`, `division`, `functionCode`, `function`, `costCenterCode`, and `costCenter`. `Job Title` fills `jobTitle`. `Job` fills `jobTitle` when `Job Title` is absent, and `jobDescription` when both are present.
+
+Column order can vary; named columns must match and be unique. Unnamed extra columns are ignored. Every row must contain a field for each column, including empty optional fields. Rows without an `Employee Number` are skipped. An empty report or a report with no usable employees fails the sync.
+
+For manager information, include `Supervisor Employee Number`, the manager's `Employee Number`.
+</Step>
+<Step>
+Optional: create a role assignment report with one row per role and employee. Without it RaaS syncs no roles.
+
+| Required columns | Optional columns |
+| :--- | :--- |
+| `Role Id`, `Role Name`, `Employee Number` | `Role Terminated` |
+
+`Role Id` is the role ID in C1, the same ID REST uses. The roles come from the rows of this report, so a role that nobody holds does not appear. A row with a true-ish `Role Terminated` value (`true`, `yes`, `y`, `1`, `t`) is skipped, like REST skips terminated roles. `Employee Number` must match the employee report. Rows with a blank cell or an unknown `Employee Number` are skipped and logged as a warning. If no row is usable, including a report with only a header row, the sync fails, because C1 would otherwise read it as every role grant being removed. To sync no roles, leave the role report path empty or turn off the role resource type in C1; with the role type off, the connector does not run the role report.
+</Step>
+<Step>
+Copy the report's Cognos path for the connector configuration. A store id (`storeID("your-report-id")`) and a search path (`/content/folder[@name='Folder']/report[@name='Report']`) are both report paths. The `@name` predicates are part of the path. Run the report using the service account and verify its employee numbers, status values, and coverage before configuring C1.
+</Step>
+</Steps>
+
+<Warning>
+REST uses UKG's `employeeId` as the user ID. RaaS uses the report's `Employee Number`. Switching an existing connector between REST and RaaS changes every account ID in C1, and replaces the roles and role grants synced by REST with those from the role report, or removes them when no role report is set. If UKG renumbers an employee, C1 removes the old account and adds a new one. The identifier must not change between syncs. A report that omits employees can remove them from C1's synced view. An empty employee report, or one with no usable employee numbers, fails the sync. The connector cannot detect every report filter or permission restriction.
+
+Account status is read from different fields in the two modes and the rules differ. A status value that Web Services treats as inactive may leave the account enabled under Reports as a Service, and the reverse. Under Reports as a Service only `T`, `TERM` and `TERMINATED` mean terminated, ignoring case and surrounding whitespace. Any other value, including a leave code or a blank cell, stays enabled. Review account status after switching.
+</Warning>
+
+For more information, see [UKG's Reports-as-a-Service documentation](https://developer.ukg.com/hcm/docs/reports-as-a-service).
 
 **Done.** Next, move on to the connector configuration instructions. 
 
@@ -129,6 +196,9 @@ In the **Username** and **Password** fields, enter the username and password for
 In the **Service endpoint** field, enter the service endpoint.
 </Step>
 <Step>
+**Optional.** Enable **Include Person Details on Sync** to add person details to account profiles.
+</Step>
+<Step>
 Click **Save**.
 </Step>
 <Step>
@@ -146,6 +216,7 @@ When running in service mode on Kubernetes, a self-hosted connector maintains an
 ### Resources 
 
 * [Official connector registry](https://dist.conductorone.com/ConductorOne/baton-ukg): For stable binaries (Windows/Linux/macOS) and container images.
+* [View the GitHub repository](https://github.com/ConductorOne/baton-ukg).
 
 ### Step 1: Set up a new UKG connector
 
@@ -204,6 +275,16 @@ stringData:
   BATON_SERVICE_ENDPOINT: <UKG service endpoint>
   BATON_PASSWORD: <Password for the UKG account>
   BATON_USERNAME: <Username for the UKG account>
+
+  # Optional: add person details to account profiles. REST only.
+  # BATON_INCLUDE_PERSON_DETAILS_ON_SYNC: "true"
+
+  # Optional: use RaaS instead of Web Services (REST).
+  # BATON_AUTH_METHOD: "reports-as-a-service"
+  # BATON_USER_API_KEY: "<UKG User API key>"
+  # BATON_EMPLOYEE_REPORT_PATH: 'storeID("your-employee-report-id")'
+  # BATON_ROLE_REPORT_PATH: 'storeID("your-role-report-id")'
+  # BATON_REPORT_TIMEOUT_SECONDS: "300"
 ```
 
 Run `--help` to see all available configuration flags and environment variables.
@@ -226,7 +307,7 @@ spec:
     metadata:
       labels:
         app: baton-ukg
-        baton: true
+        baton: "true"
         baton-app: ukg
     spec:
       containers:
