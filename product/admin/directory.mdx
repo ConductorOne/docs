@@ -4,7 +4,7 @@ og:title: Connect a directory - C1 docs
 og:description: Integrate your directory and designate sources of truth for employee information. 
 description: Integrate your directory and designate sources of truth for employee information. 
 ---
-{/* Editor Refresh: 2026-01-07 */}
+{/* Editor Refresh: 2026-11-23 */}
 
 ## What is a directory?
 
@@ -29,7 +29,7 @@ Every account from every connector takes one of two paths before it becomes — 
 - **[Account](/product/glossary#account)** — A unique record for an actor (a human, a service account, or a system account) inside an application.
 - **[User](/product/glossary#user)** — A human at your organization whose access data is synced to C1 and who can be assigned tasks in C1.
 - **[Directory filter](/product/admin/directory#optional-limit-which-accounts-will-be-pulled-into-c1)** — A CEL expression that decides whether an account from your directory should create (or match) a C1 user.
-- **[User identification rules](/product/admin/directory#configure-merge-matching)** — The merge-matching rules that determine whether an incoming directory account links to an existing C1 user instead of creating a new one.
+- **[User identification rules](/product/admin/directory#configure-merge-matching)** — The directory's ordered matching rules that determine whether an incoming directory account links to an existing C1 user instead of creating a new one.
 - **[Account ownership rules](/product/admin/managing-accounts#auto-match-accounts-with-users)** — The matching strategy (Narrow, Broad, or Custom) used to assign an account from a non-directory app to a C1 user as its owner.
 
 ```mermaid
@@ -102,7 +102,7 @@ On the **Directories** tab, click **Add directory data source**.
 Select an application in the dropdown. Only apps that have been set up and synced at least once are available to select. 
 </Step>
 <Step>
-**Optional.** Follow the docs if you want to [limit which accounts will be pulled into C1](/product/admin/directory#optional-limit-which-accounts-will-be-pulled-into-c1) or [specify a custom merge matching strategy](/product/admin/directory#configure-merge-matching). You can also edit these settings later if you're not ready to configure them now.
+**Optional.** Follow the docs if you want to [limit which accounts will be pulled into C1](/product/admin/directory#optional-limit-which-accounts-will-be-pulled-into-c1) or [configure how accounts are matched to C1 users](/product/admin/directory#configure-merge-matching). You can also edit these settings later if you're not ready to configure them now.
 </Step>
 <Step>
 Click **Create directory**.
@@ -154,9 +154,39 @@ Accounts from various apps integrated with C1 are all tied to the same human use
 
 ## Configure merge matching
 
-By default, C1 matches directory accounts to C1 users with three rules: **Primary email**, **Additional emails**, and **Primary email (normalized)**. Custom merge matching lets you switch those rules on or off and add your own — useful when your directory uses different identifiers or when you need finer control over how accounts are linked.
+When a directory syncs, C1 decides for each account whether to link it to an existing C1 user or create a new one. Each directory has its own ordered list of matching rules that makes this decision. Use it when your directory identifies people by something other than email, or when you need to control which identifier wins.
 
-These settings are available both when adding a new directory and when editing an existing one.
+### How matching rules work
+
+C1 checks a directory's rules from top to bottom for each imported account:
+
+- The first enabled rule that finds a C1 user links the account to that user. Later rules aren't checked.
+- If no rule matches, C1 creates a new C1 user from the account.
+- A rule that produces no value for an account doesn't match it.
+- Accounts without a valid email address are skipped, and so are new accounts in a directory that only matches existing users.
+- Accounts that are already linked, including ones linked manually, aren't checked again.
+
+Every directory starts with three default rules:
+
+| Rule | Matches when |
+|---|---|
+| **Primary email** | The account's primary email exactly matches a C1 user's email. |
+| **Additional emails** | One of the account's additional emails matches a C1 user's email after normalizing the C1 user's email. |
+| **Primary email (normalized)** | The account's primary email matches a C1 user's email after normalizing both. Normalizing ignores case and spaces and drops a dot right before the @. |
+
+You can turn default rules on or off and change their order, but you can't delete them or change what they compare. Depending on your configuration, **Additional emails** may start turned off. To put the default rules back in their original order and on/off state, click **Reset to default**. Custom rules are kept but turned off and moved below the default rules.
+
+A directory that used custom merge matching before matching rules were introduced keeps its custom rules, and its default rules start turned off so matching doesn't change. Turn them on to fall back to email matching.
+
+You can also add custom rules if your plan includes custom matching. A custom rule compares a value from the directory account with a value from the C1 user, using either a preset field (**Primary email**, **All emails**, **Username**, **Display name**, or **Employee ID**) or a [CEL expression](/product/admin/expressions). Values must match exactly. To ignore case, use an expression such as `account.email.lowerAscii()`.
+
+Rule names must be unique within a directory, ignoring case. A directory can have up to ten rules, including the default rules. A directory that already has more than ten rules can't add rules until it's at ten or fewer.
+
+If your plan doesn't include custom matching, custom rules are read-only and don't run. You can still turn default rules on or off and reorder them, and at least one default rule must stay on.
+
+### Edit a directory's matching rules
+
+Matching rules are part of a directory's settings, so you can set them up when you add a directory or change them later.
 
 <Steps>
 <Step>
@@ -169,26 +199,147 @@ Open directory settings by doing one of the following:
 - To configure during initial setup, click **Add directory data source** and proceed through the setup flow.
 </Step>
 <Step>
-Select the **Merge matching** tab.
+Click the **Merge matching** step.
 
-The tab lists the default rules, each with a switch. Use the switches to turn rules on or off.
+The rules list shows each rule in evaluation order, what it compares, and whether it's on. Default rules are labeled **Default**.
 </Step>
 <Step>
-To add your own rule, click **Add rule**. In the **Add matching rule** drawer, enter a **Rule name** and an optional **Description**, then choose the **account** field and the **C1 user** field to compare.
+Change the rules as needed:
 
-To write a custom [CEL expression](/product/admin/expressions) instead of choosing fields, click the `<>` toggle.
+- To turn a rule on or off, use the switch in its **On** column.
+- To change the order, drag a rule by its handle.
+- To add a custom rule, click **Add rule**, enter a **Rule name** and an optional **Description**, then choose a field or write a CEL expression for both the directory account and the **C1 user**. Click **Apply**. To switch a side between a field and an expression, use the icon next to it.
+- To view a default rule, click it. The drawer shows what it compares, and you can turn it on or off there.
+- To edit a custom rule, click it, make your changes, then click **Apply**.
+- To delete a custom rule, click its delete icon.
 </Step>
 <Step>
-Click **Apply**.
-</Step>
-<Step>
-Save the directory settings.
+Click **Save**.
+
+Save needs at least one rule turned on. If your changes turn off a default rule or delete a custom rule, C1 lists what will change and asks you to confirm. Deleting a custom rule can't be undone.
 </Step>
 </Steps>
 
-**Done.** C1 will use your merge rules on the next directory sync.
+The new rules apply to accounts imported after you save. Accounts that are already linked to a C1 user stay linked.
 
-To revert to the default rules at any time, click **Reset to default**.
+<Warning>
+Turning off or deleting a rule can cause accounts that it used to match to create new C1 users on the next sync.
+</Warning>
+
+### Apply matching rules to existing users
+
+Saved rules normally affect only accounts imported after you save. If duplicate C1 users already exist that your rules would have combined, C1 can find them and propose merges.
+
+<Note>
+This uses manual user merges. It's available on tenants where manual user merges are turned on, and only Super Administrators can use it.
+</Note>
+
+<Steps>
+<Step>
+In the directory's **Merge matching** step, change the rules and click **Save**.
+
+The **Save merge rules** dialog asks what to apply the rules to. Choose **New users only** to apply them to accounts from the next sync, or **New and existing users** to also build a merge preview. The dialog lists the **Rules that will run**.
+</Step>
+<Step>
+Optional. If you chose **New and existing users**, select a **Directory to keep**. When two users match, C1 keeps the one with an account in that directory. You can't change the directory after the preview is generated. To change it, discard the preview and generate a new one. Edits made during review are lost.
+</Step>
+<Step>
+Click **Save and generate preview**.
+
+C1 re-runs the directory's rules as if the directory had synced under them from the start, and proposes merging the C1 users they would have combined. No users are created, and nothing is merged yet.
+</Step>
+<Step>
+Open the batch named **Merge rules for** your directory on the **Manual user merges** tab. The batch shows **Rules and user to keep**: the rules it ran with, in order, and the directory to keep, if you chose one. Review the pairs the same way as any [manual user merge](#merge-duplicate-users), then click **Confirm merge**.
+</Step>
+</Steps>
+
+To build a preview from rules you've already saved, open the directory's settings without changing anything and click **Apply rules to existing users**, then **Generate preview**. If you've changed the rules, the button is disabled until you save them.
+
+In a pair's details, **Why** lists each rule that matched and the value it matched on, and **Why kept** explains why C1 kept one user. C1 chooses the user to keep in this order:
+
+1. **Directory to keep**: the user with an account in the directory you chose.
+2. **Rules target**: a user the rules moved accounts onto, over one they only moved accounts off.
+3. **Most accounts**: the user with the most of the directory's accounts moved onto them.
+4. **Oldest user**.
+5. **Tiebreak**: a fixed ordering by user ID, when nothing else tells the users apart.
+
+Unlike manual merges, these batches have no limit on how many users merge into one kept user. If a rule matches on a value that many users share, such as a placeholder email, it can fold all of them into one user, so check each pair's **Why** before you merge.
+
+A directory can have only one open rules preview at a time. Confirm or discard it before you apply the rules to existing users again. Removed pairs and discarded previews aren't merged, and you can't add a removed pair back. To get them back, generate a new preview.
+
+## Merge duplicate users
+
+Matching rules decide which C1 user an account links to when it's imported. If duplicate C1 users already exist, for example because two accounts didn't match, you can merge them manually. A merge combines a user to **Merge away** into a user to **Keep**.
+
+<Note>
+Manual user merges are available on tenants where the feature is turned on. Only Super Administrators can create, merge, discard, or retry merges. Read-only Super Administrators can view them.
+</Note>
+
+### What a merge does
+
+The kept user takes over the merged user's accounts and access. The merged user is deleted, and the following move to the kept user:
+
+- Directory accounts linked to the merged user.
+- Roles the kept user doesn't already have.
+- Access and ownership, such as apps, resources, entitlements, and campaigns the merged user owned.
+- Open tickets that the merged user opened, is the subject of, or is waiting to approve.
+- Policy and other references to the merged user.
+- The merged user's sign-in identity, if they have one. After the merge, it signs in as the kept user.
+
+The merged user can't sign in as themselves after the merge, and you can't undo a merge.
+
+The kept user's profile can change too. Profile attributes such as display name, primary email, emails, status, job title, and department are recomputed from the moved accounts at the next directory sync. The pair's details show **Profile attributes** with the old and new value of each attribute that changes.
+
+### Merge users
+
+<Steps>
+<Step>
+Navigate to **Identities** > **Directory sources** and open the **Manual user merges** tab.
+
+You can also open a user's page and select **Merge into another user** from the actions menu. This starts a pair with that user as the user to merge away.
+</Step>
+<Step>
+Click **Create user merge**.
+</Step>
+<Step>
+Pair each user to **Merge away** with a user to **Keep**. Click **Add pair** for more pairs. You can add up to 500 pairs, and up to ten users can be merged into the same kept user.
+
+C1 flags pairs it can't create. A user can be merged into only one other user, two users can't be merged into each other, you can't merge away your own user, and the kept user needs a valid email address.
+</Step>
+<Step>
+Click **Create merge preview**. C1 creates a merge batch with one row per pair. Nothing is merged yet.
+</Step>
+<Step>
+Review the batch. Open a pair's **View details** to see what moves, including profile attributes, roles, access, ownership, open tickets, directory accounts, and sign-in identities. To drop a pair, remove it. A removed pair isn't merged and can't be added back to this batch.
+</Step>
+<Step>
+Click **Confirm merge**, then **Merge** (for example, **Merge 3 pairs**) in the dialog. If any pairs have warnings, select **I've reviewed the warnings** first.
+
+Merging starts when the next directory merge runs.
+</Step>
+</Steps>
+
+### Conflicts
+
+C1 checks each pair for conflicts and shows them in the batch and in each pair's details.
+
+| Conflict | Effect |
+|---|---|
+| The kept user has no valid email address | Blocks the pair. |
+| Both users have a sign-in identity | Blocks the pair, because a user can have only one. |
+| The merged user has a sign-in identity | Warning. After the merge, that sign-in opens the kept user. |
+| The merged user has API credentials | Warning. The credentials stop working. |
+
+Blocked pairs and pairs you remove aren't merged. The rest of the batch still merges.
+
+### Track and manage merge batches
+
+The **Manual user merges** tab lists each batch with its status, number of pairs, who created it, and when it was created and completed. Batch statuses are **Preparing**, **Ready to review**, **Waiting for directory merge**, **In progress**, **Completed**, **Partially completed**, **Failed**, and **Canceled**.
+
+Open a batch to filter its pairs by result, for example **Ready to merge**, **Skipped**, **In progress**, **Merged**, or **Failed**. A merged pair can show **Merged with gaps** when some references didn't move. Its details list what **Didn't move**. For a failed or blocked pair, click **Retry merge** in its details after you fix the cause.
+
+Until merging starts, you can discard a batch from its options menu (**Discard batch**, or **Discard preview** for a rules preview). Nothing in a discarded batch is merged. Click **View merge log** to see every merge across batches, which you can filter by user or status.
+
 
 ## Edit user details
 
