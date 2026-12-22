@@ -30,7 +30,7 @@ connector that offers them.
 **Not covered:**
 
 - Personal access token authentication (GitHub App only)
-- Organization roles
+- Custom organization roles
 - Licenses
 - Secrets and non-human identities
 - Member last activity
@@ -38,9 +38,11 @@ connector that offers them.
   granted or revoked)
 - Account deletion
 
-Organization provisioning is limited to revoking organization membership and
-demoting organization owners to members. If you need a capability that is not
-covered here, see [Choose a GitHub connector](/baton/choose-github-connector).
+Organization provisioning can promote active organization members to owners,
+demote owners to members, invite enterprise users as ordinary organization
+members, and revoke direct organization membership. It does not send owner
+invitations. If you need a capability that is not covered here, see
+[Choose a GitHub connector](/baton/choose-github-connector).
 
 ## Capabilities
 
@@ -48,7 +50,7 @@ covered here, see [Choose a GitHub connector](/baton/choose-github-connector).
 |-|-|-|
 |Enterprise|<Icon icon="square-check" iconType="solid" color="#c937ae"/>||
 |Enterprise teams|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|
-|Organizations|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|
+|Organizations|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|Grant or revoke Org Owner and Org Member|
 |Users|<Icon icon="square-check" iconType="solid" color="#c937ae"/>||
 |Organization teams|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|
 |Repositories|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|<Icon icon="square-check" iconType="solid" color="#c937ae"/>|
@@ -102,21 +104,24 @@ each organization you need (an enterprise install is not enough).
   </Step>
 
   <Step>
-    Grant the enterprise installation read access for enterprise members and
-    organizations. If C1 should discover organization installations, also grant
-    read access for enterprise organization installations. To invite new
-    members through C1, also grant **Enterprise people management** write
-    access on the enterprise installation. Grant enterprise **Enterprise
+    Grant the enterprise installation **Enterprise people management** read
+    access to sync enterprise users and verify organization invitees, plus
+    read access for organizations. To discover organization installations,
+    also grant read access for enterprise organization installations. To
+    invite new members to the enterprise through C1, grant **Enterprise
+    people management** write access. Grant enterprise **Enterprise
     teams** read access to sync enterprise teams and member grants, or write
     access to manage enterprise team membership.
   </Step>
 
   <Step>
     Install the same GitHub App on each organization that C1 should sync. Grant
-    **Members** read access for sync, or **Members** write access if C1 should
-    invite users or manage organization and team membership. Grant organization
-    **Administration** read access so C1 can read each organization's default
-    repository permission and model base-permission repository access.
+    organization **Members** read access for sync, or **Read and write** to
+    manage organization ownership, invite or remove organization members,
+    cancel pending member invitations, or manage team membership. Grant
+    organization **Administration** read access so C1 can read each
+    organization's default repository permission and model base-permission
+    repository access.
   </Step>
 
   <Step>
@@ -154,7 +159,11 @@ each organization you need (an enterprise install is not enough).
 - **Enterprise teams**: enterprise teams, with member grants.
 - **Organizations**: organizations in the enterprise, with member and owner
   grants.
-- **Users**: organization members discovered across synced organizations.
+- **Users**: users in GitHub's enterprise member directory, including
+  unaffiliated members. When an organization is skipped because the app is not
+  installed, its organization memberships are not synced, but users visible
+  through the enterprise still are. User discovery now runs under the enterprise
+  instead of each organization; user IDs and organization grants are unchanged.
 - **Organization teams**: organization teams, with member and maintainer grants.
 - **Repositories**: organization repositories, with pull, triage, push,
   maintain, and admin grants for users, organization teams, and enterprise
@@ -165,12 +174,34 @@ each organization you need (an enterprise install is not enough).
 
 ## Special notes
 
+- An Enterprise Team Member grant succeeds without changes if the user is
+  already a member.
 - Team maintainers are also emitted as team members.
 - Repository team grants are expandable through the corresponding team member,
   team maintainer, and enterprise team member entitlements.
-- Organization provisioning currently supports revocation. Revoking an
-  organization member removes that user from the organization; revoking an
-  organization owner demotes the user to member.
+- To grant Org Owner, GitHub must confirm the user is an active, direct member of
+  the target organization. If the user is not a member or has a pending
+  invitation, have them join the organization before retrying. If membership
+  changes during provisioning and GitHub creates a pending owner invitation,
+  the grant fails. Cancel the invitation in GitHub before retrying.
+  Revoking Org Owner demotes an active owner to member. If GitHub confirms the
+  user is already a member, no change is needed. If GitHub returns `404`, the
+  connector cannot distinguish a missing membership from insufficient access
+  and reports an error.
+- An Org Member grant is a no-op if the user is already an active member,
+  including an owner or someone who has access through an enterprise team.
+  Otherwise, C1 verifies enterprise membership and sends an ordinary member
+  invitation. GitHub has not granted active access while the invitation is
+  pending, so the provisioning task reports that the user must accept it.
+  Retry the grant after acceptance. If the request is withdrawn, cancel the
+  pending invitation in GitHub. The connector reports the invitation ID when
+  available; it cannot automatically cancel an invitation when a request is
+  withdrawn.
+  The invitation flow does not support EMU organizations; use GitHub or your
+  identity provider to manage membership there.
+- Revoking Org Member removes confirmed direct non-owner membership or cancels
+  an identifiable pending member invitation without team assignments. It does
+  not remove owners or access inherited through enterprise teams.
 - Account provisioning sends or reuses a pending unaffiliated enterprise-member
   invitation via the `inviteEnterpriseMember` GraphQL mutation; no org is
   required. The account profile must include an email or a GitHub login, and
