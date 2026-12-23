@@ -90,6 +90,18 @@ To add `giveAccess`, `skipDefaultRole`, or any of the other optional fields to y
 **Administrator roles cannot be granted or revoked via the connector.** NetSuite's API does not allow modifications to employee records that have the Administrator role assigned, regardless of the permissions granted to the integration. Attempting to grant or revoke the Administrator role through C1 will result in an error. To assign or remove the Administrator role, make the change directly in NetSuite.
 </Warning>
 
+## Excluding inactive roles
+
+By default, the connector syncs **all** roles, including roles marked inactive in NetSuite. To exclude inactive roles from the synced role list, enable the `exclude-inactive-roles` flag. The roles stay in NetSuite; they are only left out of the sync.
+
+<Warning>
+**Enabling `exclude-inactive-roles` removes previously-synced inactive roles and their grants in C1 on the next sync.** Review existing grants on inactive roles before enabling this flag. With the flag off (the default), behavior is unchanged.
+</Warning>
+
+With the flag enabled, inactive roles have no entitlement in C1, so they can't be granted through C1. The only path that still assigns one is account creation with an explicit `roleID` set to the inactive role's internal ID. Revoking a role keeps any inactive roles the employee holds. If `revoke-access-with-last-role` is also on, inactive roles don't count toward the last role: revoking an employee's last active role turns off their login access even if they still hold inactive roles.
+
+With the flag enabled, permissions conferred **only** by inactive roles are not synced, and inactive roles no longer appear as holders of a permission.
+
 ## Login Access
 
 The connector surfaces whether an employee can sign in to NetSuite as a dedicated **Login Access** entitlement. Employees who have login access receive a grant on this entitlement.
@@ -122,8 +134,14 @@ Because a NetSuite permission cannot be granted or revoked on its own, this deri
 
 The connector syncs **access levels only**. NetSuite role-level restrictions (employee, subsidiary, and department/class/location restrictions) are not represented — a permission whose scope is limited by a role restriction displays at its base access level.
 
+The connector annotates supported permission levels with duties for separation of duties. For example, it maps **Process Payroll** to running payroll only at **Full**, the level Oracle requires to commit a payroll batch.
+
+The connector does not infer vendor bill, payment, or journal approval, payment release, or vendor bank account changes from legacy ACH. These actions depend on settings or workflows the connector does not read. The underlying permissions still sync.
+
+The standard **Administrator** role (NetSuite internal role ID `3`) also carries a limited set of access and system change duties on its **member** entitlement, even when permission syncing is off. This is not a complete inventory of Administrator access.
+
 <Note>
-Permission syncing is **off by default**. Enable the **Permissions** resource type when configuring the connector's sync or an access review campaign. The connector syncs every permission assigned to at least one role (typically a few hundred resources), so enable it when reviewers need permission-level visibility.
+Permission syncing is **off by default**. Enable the **Permissions** resource type when configuring the connector's sync or an access review campaign. The connector syncs every permission assigned to at least one role (typically a few hundred resources), so enable it when reviewers need permission-level visibility. If you enable the `exclude-inactive-roles` flag, permissions conferred only by inactive roles are not synced. See [Excluding inactive roles](#excluding-inactive-roles).
 </Note>
 
 <Tip>
