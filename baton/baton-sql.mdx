@@ -15,7 +15,6 @@ Baton-SQL is a configuration-only connector for SQL databases. Use it for intern
 - Microsoft SQL Server
 - Oracle
 - SAP HANA
-- SQLite
 - Amazon Redshift
 - IBM DB2 (available on request — [contact C1's support team](mailto:support@conductorone.com) for a binary)
 
@@ -70,13 +69,21 @@ connect:
 | MySQL | `mysql://user:pass@host:3306/dbname?parseTime=true` |
 | SQL Server | `sqlserver://user:pass@host:1433?database=dbname` |
 | Oracle | `oracle://user:pass@host:1521/service` |
-| SQLite | `sqlite:///path/to/database.db` |
 | Amazon Redshift | `postgres://user:pass@cluster.region.redshift.amazonaws.com:5439/dbname` |
 | IBM DB2 | `db2://user:pass@host:50000/dbname` |
 
 <Note>
 IBM DB2 requires a separate binary bundled with IBM's client driver and isn't available from the connector registry. [Contact C1's support team](mailto:support@conductorone.com) to request a DB2-enabled binary. Customers connecting to DB2 are responsible for providing their own IBM Db2 Connect license where required.
 </Note>
+
+#### Dates in MySQL
+
+With `parseTime=true` in the DSN, `DATE`, `DATETIME`, and `TIMESTAMP` columns reach your field mappings as timestamps. A timestamp never equals a plain string, so convert one side before you compare:
+
+```go
+.start_date == timestamp('2026-01-15T00:00:00Z')
+string(.start_date) == '2026-01-15T00:00:00Z'
+```
 
 ### Kerberos authentication for SQL Server
 
@@ -138,6 +145,8 @@ resource_types:
         SELECT id, username, email, status, created_at
         FROM users
         WHERE active = true
+        ORDER BY id ASC
+        LIMIT ?<Limit> OFFSET ?<Offset>
       pagination:
         strategy: "offset"
         primary_key: "id"
@@ -177,10 +186,13 @@ map:
 pagination:
   strategy: "offset"    # or "cursor"
   primary_key: "id"
+  page_size: 100        # Optional. Default 100, maximum 1000
 ```
 
 - **offset**: Uses `LIMIT` and `OFFSET` in SQL queries
 - **cursor**: Fetches records after a certain key value
+
+The `pagination` block takes effect only when the query uses its placeholders: `?<Limit>` with `?<Offset>` for `offset`, or `?<Limit>` with `?<Cursor>` for `cursor`. Without them, the connector reads the full result in a single query. A query that uses these placeholders without a `pagination` block fails. Sort by a unique column so that rows keep the same order from page to page.
 
 ## Entitlements
 
@@ -194,11 +206,10 @@ The `purpose` field tells C1 how to interpret an entitlement:
 |---------|---------|---------|
 | `assignment` | Membership or role assignment | "Member of Engineering Team" |
 | `permission` | Specific permission on a resource | "Read access to Repository X" |
-| `ownership` | Ownership or administrative control | "Owner of Project Y" |
 
 ### Static entitlements
 
-Static entitlements are predefined in the configuration:
+Static entitlements are predefined in the configuration. `display_name` and `description` are CEL expressions, so wrap literal text in single quotes inside the YAML string:
 
 ```yaml
 resource_types:
@@ -206,7 +217,7 @@ resource_types:
     static_entitlements:
       - id: "member"
         display_name: "'Member'"
-        description: "Group membership"
+        description: "'Group membership'"
         purpose: "assignment"
         grantable_to:
           - "user"
@@ -214,7 +225,7 @@ resource_types:
 
 ### Dynamic entitlements
 
-Dynamic entitlements are discovered from the database:
+Dynamic entitlements are discovered from the database. `map` is a list, and each entry requires a `slug`:
 
 ```yaml
 entitlements:
@@ -224,13 +235,14 @@ entitlements:
     ORDER BY id ASC
     LIMIT ?<Limit> OFFSET ?<Offset>
   map:
-    id: ".id"
-    display_name: ".name"
-    description: ".description"
-    purpose: "permission"
-    grantable_to:
-      - "user"
-      - "group"
+    - id: ".id"
+      display_name: ".name"
+      description: ".description"
+      slug: ".name"
+      purpose: "permission"
+      grantable_to:
+        - "user"
+        - "group"
   pagination:
     strategy: "offset"
     primary_key: "id"
@@ -242,12 +254,16 @@ Grants define which principals have which entitlements:
 
 ```yaml
 grants:
-  - query: |
+  - vars:
+      group_id: "resource.ID"
+    query: |
       SELECT u.id as user_id, g.id as group_id
       FROM users u
       JOIN group_members gm ON u.id = gm.user_id
       JOIN groups g ON gm.group_id = g.id
       WHERE g.id = ?<group_id>
+      ORDER BY u.id ASC
+      LIMIT ?<Limit> OFFSET ?<Offset>
     map:
       - principal_id: ".user_id"
         principal_type: "user"
@@ -257,7 +273,7 @@ grants:
       primary_key: "user_id"
 ```
 
-The `?<group_id>` syntax binds the current resource ID to the query parameter.
+The `?<group_id>` syntax binds the `group_id` entry in `vars` to the query parameter. Here, `resource.ID` is the ID of the group being synced. Define every placeholder in `vars`, except the pagination placeholders; the connector rejects a configuration that uses an undefined one.
 
 ### Conditional grant mapping
 
@@ -267,12 +283,16 @@ Use `skip_if` to conditionally skip grant mappings:
 grants:
   - query: |
       SELECT user_id, role_name FROM user_roles
+      ORDER BY user_id, role_name
       LIMIT ?<Limit> OFFSET ?<Offset>
     map:
       - skip_if: ".role_name != resource.ID"
         principal_id: ".user_id"
         principal_type: "user"
         entitlement_id: "member"
+    pagination:
+      strategy: "offset"
+      primary_key: "user_id"
 ```
 
 ## Provisioning
@@ -305,6 +325,39 @@ static_entitlements:
             DELETE FROM group_members
             WHERE user_id = ?<user_id> AND group_id = ?<group_id>
 ```
+
+#### How affected rows determine the result
+
+The connector uses the number of rows each query affects to decide whether a grant or revoke succeeded:
+
+| Rows affected | Result |
+|---------------|--------|
+| One row in at least one query, and no more than one in any query | The operation succeeds. |
+| No rows in any query | The operation succeeds as already granted or already revoked. |
+| More than one row in a single query | The operation fails. The connector rolls back the changes unless `no_transaction` is `true`. |
+
+Write each query to change at most one row. In MySQL, an `INSERT ... ON DUPLICATE KEY UPDATE` that changes an existing row counts as two rows and fails, so use `INSERT IGNORE` instead.
+
+#### Check that a target exists before granting
+
+A grant that changes nothing is reported as already granted, even when the cause is a missing group. To fail the request instead, add `validation_queries`, which run before `queries`:
+
+```yaml
+grant:
+  validation_queries:
+    - SELECT 1 FROM groups WHERE id = ?<group_id>
+  queries:
+    - |
+      INSERT INTO group_members (user_id, group_id, created_at)
+      VALUES (?<user_id>, ?<group_id>, NOW())
+      ON CONFLICT DO NOTHING
+```
+
+If a validation query returns no rows, the operation fails and `queries` don't run.
+
+<Note>
+On IBM DB2, and on Oracle with `validation_queries_signal_idempotency: true`, a validation query that returns no rows means the access is already in the requested state, and the operation succeeds. On those databases, write the query to return a row only when there is a change to make.
+</Note>
 
 ### Account provisioning
 
@@ -345,7 +398,7 @@ resource_types:
         vars:
           username: "username"
         query: |
-          SELECT id FROM users WHERE username = ?<username>
+          SELECT id, username, email, status FROM users WHERE username = ?<username>
 
       create:
         vars:
@@ -357,6 +410,8 @@ resource_types:
             INSERT INTO users (username, email, password_hash)
             VALUES (?<username>, ?<email>, crypt(?<password>, gen_salt('bf')))
 ```
+
+After it creates the account, the connector runs the `validate` query and builds the user from the result with the `map` in the resource type's `list` section. Return every column that `map` uses. If one is missing, the operation fails even though the account was created.
 
 ### Password constraints
 
@@ -405,13 +460,15 @@ credential_rotation:
           min_count: 1
   update:
     vars:
-      user_id: "resource_id"
+      resource_id: "resource_id"
       password: "password"
     queries:
       - |
         UPDATE users SET password_hash = crypt(?<password>, gen_salt('bf'))
-        WHERE id = ?<user_id>
+        WHERE id = ?<resource_id>
 ```
+
+Use the placeholder names `?<resource_id>` and `?<password>` exactly as shown. They are the only values available to rotation queries, and `vars` can't rename them.
 
 ## Running the connector
 
@@ -473,6 +530,8 @@ resource_types:
                status, department, created_at
         FROM users
         WHERE deleted_at IS NULL
+        ORDER BY id ASC
+        LIMIT ?<Limit> OFFSET ?<Offset>
       pagination:
         strategy: "offset"
         primary_key: "id"
@@ -496,6 +555,8 @@ resource_types:
     list:
       query: |
         SELECT id, name, description FROM groups
+        ORDER BY id ASC
+        LIMIT ?<Limit> OFFSET ?<Offset>
       pagination:
         strategy: "offset"
         primary_key: "id"
@@ -527,7 +588,9 @@ resource_types:
                 WHERE user_id = ?<user_id> AND group_id = ?<group_id>
 
     grants:
-      - query: |
+      - vars:
+          group_id: "resource.ID"
+        query: |
           SELECT gm.user_id, g.id as group_id
           FROM group_members gm
           JOIN groups g ON gm.group_id = g.id
