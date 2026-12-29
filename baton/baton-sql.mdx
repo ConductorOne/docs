@@ -273,7 +273,7 @@ grants:
       primary_key: "user_id"
 ```
 
-The `?<group_id>` syntax binds the `group_id` entry in `vars` to the query parameter. Here, `resource.ID` is the ID of the group being synced. Define every placeholder in `vars`, except the pagination placeholders; the connector rejects a configuration that uses an undefined one.
+The `?<group_id>` syntax binds the `group_id` entry in `vars` to the query parameter. Here, `resource.ID` is the ID of the group being synced. Define every placeholder in `vars`, except the pagination placeholders. An undefined placeholder causes an error.
 
 ### Conditional grant mapping
 
@@ -340,7 +340,7 @@ Write each query to change at most one row. In MySQL, an `INSERT ... ON DUPLICAT
 
 #### Check that a target exists before granting
 
-A grant that changes nothing is reported as already granted, even when the cause is a missing group. To fail the request instead, add `validation_queries`, which run before `queries`:
+A grant can succeed even when its target group no longer exists. For example, an `INSERT ... SELECT` that finds no group changes no rows, so the connector reports the access as already granted. To fail the request instead, add `validation_queries`, which run before `queries`:
 
 ```yaml
 grant:
@@ -356,7 +356,7 @@ grant:
 If a validation query returns no rows, the operation fails and `queries` don't run.
 
 <Note>
-On IBM DB2, and on Oracle with `validation_queries_signal_idempotency: true`, a validation query that returns no rows means the access is already in the requested state, and the operation succeeds. On those databases, write the query to return a row only when there is a change to make.
+On IBM DB2, and on Oracle with `validation_queries_signal_idempotency: true`, a validation query that returns no rows means the access is already in the requested state, and the operation succeeds. In these cases, set `no_transaction: true` on the grant or revoke, and write the query to return a row only when there is a change to make.
 </Note>
 
 ### Account provisioning
@@ -380,10 +380,8 @@ resource_types:
           required: true
 
       credentials:
-        no_password:
-          preferred: true
         random_password:
-          preferred: false
+          preferred: true
           constraints:
             - char_set: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
               min_count: 2
@@ -410,6 +408,8 @@ resource_types:
             INSERT INTO users (username, email, password_hash)
             VALUES (?<username>, ?<email>, crypt(?<password>, gen_salt('bf')))
 ```
+
+To create accounts without a password, use `no_password` instead of `random_password`, and remove the password column and `?<password>` from the insert.
 
 After it creates the account, the connector runs the `validate` query and builds the user from the result with the `map` in the resource type's `list` section. Return every column that `map` uses. If one is missing, the operation fails even though the account was created.
 
