@@ -15,6 +15,7 @@ Baton-SQL is a configuration-only connector for SQL databases. Use it for intern
 - Microsoft SQL Server
 - Oracle
 - SAP HANA
+- Vertica
 - Amazon Redshift
 - IBM DB2 (available on request — [contact C1's support team](mailto:support@conductorone.com) for a binary)
 
@@ -69,6 +70,7 @@ connect:
 | MySQL | `mysql://user:pass@host:3306/dbname?parseTime=true` |
 | SQL Server | `sqlserver://user:pass@host:1433?database=dbname` |
 | Oracle | `oracle://user:pass@host:1521/service` |
+| Vertica | `vertica://user:pass@host:5433/dbname` |
 | Amazon Redshift | `postgres://user:pass@cluster.region.redshift.amazonaws.com:5439/dbname` |
 | IBM DB2 | `db2://user:pass@host:50000/dbname` |
 
@@ -336,11 +338,16 @@ The connector uses the number of rows each query affects to decide whether a gra
 | No rows in any query | The operation succeeds as already granted or already revoked. |
 | More than one row in a single query | The operation fails. The connector rolls back the changes unless `no_transaction` is `true`. |
 
-Write each query to change at most one row. In MySQL, an `INSERT ... ON DUPLICATE KEY UPDATE` that changes an existing row counts as two rows and fails, so use `INSERT IGNORE` instead.
+Write each query to change at most one row. In MySQL, an `INSERT ... ON DUPLICATE KEY UPDATE` that changes an existing row counts as two rows and fails. Choose a replacement based on what an existing row means in your table:
+
+- If an existing row always means that access is granted, use `INSERT IGNORE`.
+- If an existing row might need to change, such as a different role or a `deleted_at` value to clear, use an `UPDATE` query followed by an `INSERT IGNORE` query.
+
+`INSERT IGNORE` also hides foreign key errors, so [check that the target exists](#check-that-a-target-exists-before-granting) first.
 
 #### Check that a target exists before granting
 
-A grant can succeed even when its target group no longer exists. For example, an `INSERT ... SELECT` that finds no group changes no rows, so the connector reports the access as already granted. To fail the request instead, add `validation_queries`, which run before `queries`:
+A grant can succeed even when its target group no longer exists. For example, an `INSERT ... SELECT` that finds no group, or a MySQL `INSERT IGNORE` that violates a foreign key, changes no rows, so the connector reports the access as already granted. To fail the request instead, add `validation_queries`, which run before `queries`:
 
 ```yaml
 grant:
