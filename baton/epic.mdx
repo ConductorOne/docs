@@ -1,0 +1,522 @@
+---
+title: "Set up an Epic connector"
+og:title: "Set up an Epic connector"
+description: "C1 provides identity governance and just-in-time provisioning for Epic. Integrate your Epic instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
+og:description: "C1 provides identity governance and just-in-time provisioning for Epic. Integrate your Epic instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
+sidebarTitle: "Epic"
+---
+
+<Note>
+**Your Epic server must be on May 2024 (release 109) or later.** The connector requires the `GetUserRecords` web service (API 11017), which was introduced in release 109.
+
+If your Epic server is on a release earlier than August 2026 (release 119), set `BATON_EPIC_MIN_API_VERSION` to `2014`. See [Choose an API version](#choose-an-api-version).
+</Note>
+
+<Warning>
+The Epic connector is available as a self-hosted connector only. It runs in your environment and connects to your Epic Interconnect instance.
+</Warning>
+
+{/* AUTO-GENERATED:START - capabilities
+     Generated from baton_capabilities.json. Do not edit manually. */}
+
+## Capabilities
+
+The Epic connector syncs the following resources:
+
+| Resource | Sync | Provision |
+| :--- | :--- | :--- |
+| User | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Template | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Subtemplate | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Role | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Login Department | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+| Group | <Icon icon="square-check" iconType="solid" color="#c937ae"/> | <Icon icon="square-check" iconType="solid" color="#c937ae"/> |
+
+{/* AUTO-GENERATED:END - capabilities */}
+
+**Entitlements and provisioning behavior:**
+
+| Resource | Entitlement | Description | Provisioning from C1 |
+| :--- | :--- | :--- | :--- |
+| User | - | Epic user (EMP) record | Create, delete, enable, and disable accounts |
+| Template | `applied` | The template applied to the user | Grant and revoke. Granting replaces the current template |
+| Subtemplate | `assigned` | A subtemplate linked to the user | Grant and revoke. Maximum of 7 per user |
+| Role | `assigned` | A user role on the user record | Grant and revoke for users without an applied template |
+| Login Department | `default` | The user's default login department | Read-only |
+| Login Department | `preferred` | A department in the user's preferred login list | Grant and revoke |
+| Group | `member` | A user group on the EMP record (not In Basket security groups) | Grant and revoke |
+
+**Additional functionality:**
+
+The Epic connector supports [automatic account provisioning](/product/admin/account-provisioning) and deprovisioning.
+
+**Notes:**
+
+- The connector manages Epic user (EMP) records, not provider (SER) records.
+- Epic does not provide an API to list all templates, subtemplates, roles, login departments, or groups. The connector discovers these resources from synced users, so a resource appears in C1 only if at least one synced user has it.
+- The connector also syncs templates that are available to a user but not currently applied. Available templates appear as resources in C1 without a grant for that user.
+- Default login department grants are read-only and cannot be granted or revoked from C1.
+- C1 shows a user as disabled when the Epic user record is inactive, blocked, or past its end date. Disabled users retain their synced grants in C1.
+
+### Account creation and deletion
+
+C1 uses the following fields when creating an Epic account:
+
+| Field | Required | Description |
+| :--- | :--- | :--- |
+| **Name** | Yes | The user's name in the format `LAST, FIRST MI` |
+| **System login** | Yes | A unique Epic system login |
+| **Template** | No | External ID of the template to apply to the user |
+| **Active** | No | `true` or `false`. Defaults to `true` |
+
+- The connector does not set a password. In Epic, a new account cannot be used to sign in until it has a role and a login method configured.
+- If an Epic user with the same name already has the requested system login, the connector returns that existing account. If a user with a different name holds the login, account creation fails.
+- Deleting an account soft-deletes the user record in Epic, and the account no longer appears in subsequent syncs. To keep the user record while blocking access, use the `disable_user` action instead.
+
+### Template changes
+
+Each Epic user has at most one applied template, which you can grant and revoke from C1.
+
+- **Grant a template:** The new template replaces the user's current applied template, and the replaced template is removed from the user's list of available templates. Any other available templates remain on the list.
+- **Default template:** If the replaced template was the default, or the user had no default template, the new template becomes the default. Any other default template remains unchanged.
+- **Revoke a template:** The connector clears the user's linked template configuration so the user has no template. The user keeps the roles previously assigned by the template.
+- **Users with other available templates:** The connector cannot revoke the applied template when a user has other available templates, because it cannot determine which template should replace it. No changes are made. Grant the desired template instead, or update the user's templates directly in Epic.
+- **Users who are logged in:** Epic does not allow template changes while a user is logged in and returns `INVALID-LINKED-TEMPLATES-CONFIG`. Retry the change after the user logs out.
+
+<Warning>
+Revoking a template does not remove the user's roles in Epic. To remove that access, revoke the template, wait for the next sync, and then revoke the individual roles in C1.
+
+Granting a template that assigns roles replaces the user's role list and can change the default login department. C1 reflects these changes after the next sync.
+</Warning>
+
+<Note>
+When `BATON_EPIC_MIN_API_VERSION` is set to `2014`, Epic does not return login blueprints to the connector. Granting a template can therefore drop the login blueprint of any other available template that remains on the user's list. With `2026`, the connector preserves login blueprints.
+</Note>
+
+### Templates, subtemplates, and roles
+
+In Epic, templates can assign roles to a user, and subtemplates can add or remove roles. Together, the user's template and subtemplates determine the effective role list. Because Epic does not indicate which roles originate from a template, C1 displays all of a user's roles as role grants.
+
+- **Creating an account with a template:** The new user receives any roles assigned by that template. C1 displays those role grants after the next sync.
+- **Granting or revoking a subtemplate:** Epic updates any roles added or removed by that subtemplate. C1 reflects the updated role grants after the next sync.
+- **Granting or revoking a role:** Direct role grants and revocations work for users without an applied template. When a user's template or subtemplate controls the role list, Epic rejects direct role changes with `TEMPLATE-ITEM` or `SUBTEMPLATE-ITEM`, and the user's roles remain unchanged. To change those roles, grant the user a different template or update the template in Epic.
+
+To prevent failed revocations, the connector marks every role grant on a user who has an applied template as read-only (non-revocable) in C1. This applies to all roles on a templated user, including roles from subtemplates and roles on templates that do not restrict role edits. Requests to add a role to a templated user remain possible in C1, though Epic rejects the request if the template controls the role list.
+
+C1 cannot modify the roles defined inside an Epic template. Make template changes directly in Epic.
+
+### Connector actions
+
+Connector actions extend C1 automations with Epic account lifecycle operations.
+
+| Automation step | Actions offered | How the target is selected |
+| :--- | :--- | :--- |
+| [Account lifecycle action](/product/admin/automations-steps-reference#account-lifecycle-action) | `enable_user`, `disable_user` | The step's **Target account** selector. Use the account in context or choose a specific account. |
+
+| Action name | Additional fields | Description |
+| :--- | :--- | :--- |
+| `enable_user` | `user_id` (string, required) | Reactivates the Epic user record. Epic also refreshes the record from its linked templates, which can overwrite roles or subtemplates granted from C1. Reactivating a user record does not necessarily clear an account block or a past end date. |
+| `disable_user` | `user_id` (string, required) | Inactivates the Epic user record. The account remains in subsequent syncs with a disabled status. |
+
+<Warning>
+`BATON_PROVISIONING` does not control connector actions. The connector can enable and disable Epic accounts even when `BATON_PROVISIONING` is not set.
+</Warning>
+
+## Gather Epic credentials
+
+Before you begin, verify that you have:
+
+- A Personnel Management license for your Epic organization.
+- An Epic administrator who can enable web services and create an EMP service account.
+- A server or Kubernetes cluster that can reach your Epic Interconnect instance. Use `https` for all Interconnect URLs because credentials are sent with requests.
+
+### Choose an authentication mode
+
+The connector supports two authentication modes:
+
+- **`oauth2`** (recommended by Epic): Uses OAuth 2.0 backend client credentials (signed JWT) for Personnel Management web services, and service account credentials for `GetUserRecords`.
+- **`username`** (default): Uses the service account username and password for all requests.
+
+Because the `GetUserRecords` web service (API 11017) does not support OAuth 2.0, both modes require an EMP service account username and password and the URL of an Interconnect instance that accepts them.
+
+### Choose an API version
+
+Epic maintains two versions of its core user web services (`ViewUser`, `CreateUser`, and `UpdateUser`): `2014` and `2026`. Set `BATON_EPIC_MIN_API_VERSION` to match your Epic server release. The connector does not detect your Epic release automatically.
+
+Epic releases server software four times a year (February, May, August, and November). The `2026` web services were introduced in the **August 2026 (release 119)** release. Servers on February 2026 (release 117) or May 2026 (release 118) do not include the `2026` web services and must use `2014`.
+
+| Your Epic release | `BATON_EPIC_MIN_API_VERSION` value |
+| :--- | :--- |
+| Epic August 2026 (release 119) or later | `2026` (default) |
+| Any earlier Epic release, or if you are unsure | `2014` |
+
+The `2014` setting also works on Epic August 2026 and later releases because Epic continues to host the 2014 web services. C1 supports `2014` until at least August 2027. Plan to update to `2026` after upgrading Epic to August 2026 (release 119) or later.
+
+**Differences between `2014` and `2026`:**
+
+Synced accounts, resources, entitlements, and grants are the same with either setting. The only behavioral differences are:
+
+- **Login blueprints on template changes:** With `2026`, the connector preserves login blueprints on a user's other available templates during a template grant. With `2014`, Epic does not return login blueprints, so a template grant can clear them on retained available templates.
+- **Audit user attribution on user reads:** If you configure `BATON_EPIC_AUDIT_USER_ID`, `2026` sends it on `ViewUser` reads in addition to all other Personnel Management calls. `2014` omits it on `ViewUser` reads.
+
+**Switching versions:**
+
+To switch between `2014` and `2026`, update `BATON_EPIC_MIN_API_VERSION` and restart the connector. No data migration is required. Do not switch to `2026` before upgrading your Epic server to August 2026 (release 119) or later; if the server does not support the `2026` web services, Epic rejects requests with HTTP 404 and the sync fails. Set the value back to `2014` and re-sync to recover.
+
+### Get the client ID and create a service account
+
+<Steps>
+<Step>
+Request the C1 application through the Epic app request process using the client ID for your environment. These client IDs are shared by all C1 customers:
+
+- **Production:** `5664ffa8-25cb-4c71-b054-fa54bdcccd74`
+- **Non-production:** `6faaacd1-3c85-4b16-a4d5-569eb2d38282`
+
+Use the non-production client ID for all non-production and sandbox environments.
+</Step>
+<Step>
+Ask your Epic administrator to enable the following web services for the client ID:
+
+- Personnel Management
+- `GetUserRecords` (API 11017)
+</Step>
+<Step>
+Create an Epic EMP service account with permission to call these web services.
+
+Only Epic EMP user records are supported (`windows:` accounts are not supported). If the username contains a colon (`:`), you must use `oauth2` authentication mode rather than `username` mode.
+</Step>
+<Step>
+Copy and save the service account username and password.
+</Step>
+<Step>
+Copy and save the base URL of the Interconnect instance that accepts the username and password. This is your username authentication Interconnect URL.
+</Step>
+</Steps>
+
+For more information, see [Epic web services](https://open.epic.com/Interface/WebServices).
+
+### Set up OAuth 2.0
+
+Skip this section if you use the `username` authentication mode.
+
+With OAuth 2.0, the connector signs a short-lived JWT with a private key, and Epic verifies the signature using the public key published at your JWK Set URL.
+
+Complete these steps separately for non-production and production, using a distinct key pair and JWK Set URL for each environment. Do not share a key pair or JWK Set URL across organizations.
+
+<Steps>
+<Step>
+Generate a key pair. Epic recommends an EC P-384 key:
+
+```bash
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out epic-oauth.pem
+openssl pkey -in epic-oauth.pem -pubout -out epic-oauth-public.pem
+```
+
+You can also use an EC P-256 key or an RSA key of 2048 bits or larger. The private key PEM file must be unencrypted. The connector automatically selects the signing algorithm from the key.
+
+<Warning>
+Keep `epic-oauth.pem` secret. Do not share it with C1 or Epic, and do not commit it to a source repository.
+</Warning>
+</Step>
+<Step>
+Generate a JWK Set file from the public key. The following example uses Python and the `jwcrypto` package in a virtual environment:
+
+```bash
+python3 -m pip install jwcrypto
+python3 -c '
+import json, sys
+from jwcrypto import jwk
+key = jwk.JWK.from_pem(sys.stdin.buffer.read())
+public = {**key.export_public(as_dict=True), "use": "sig"}
+print(json.dumps({"keys": [public]}, indent=2))
+' < epic-oauth-public.pem > jwks.json
+```
+
+The generated `kid` matches the default `kid` sent by the connector. If your JWK Set uses a different `kid`, set `BATON_EPIC_OAUTH_KEY_ID` to match it.
+</Step>
+<Step>
+Publish `jwks.json` at a public HTTPS URL that requires no authentication. Both Epic and your Interconnect instance must reach this URL over the internet, so do not place it behind a VPN or IP allowlist.
+</Step>
+<Step>
+Ask your Epic Client Systems Administrator or an application analyst to open the Interconnect **Backend OAuth2 (Client Credentials)** setup and map the client ID to an Epic user account for audit attribution.
+</Step>
+<Step>
+In the same setup, ask them to configure your JWK Set URL for the client ID. New or updated URLs can take time to take effect in Epic.
+</Step>
+<Step>
+Copy and save the base URL of the Interconnect instance with this OAuth 2.0 setup. This is your OAuth 2.0 Interconnect URL. If a single Interconnect instance accepts both OAuth 2.0 and username authentication, use the same URL for both settings.
+</Step>
+</Steps>
+
+For Epic configuration details, Epic community members can refer to the **Back End System Integrations** section of the Epic *FHIR Setup and Support Guide*. You can also review Epic's public [OAuth 2.0 documentation](https://fhir.epic.com/Documentation?docId=oauth2).
+
+## Configure the Epic connector
+
+To complete this task, you need:
+
+- The **Connector Administrator** or **Super Administrator** role in C1
+- The Epic client ID, service account username and password, and Interconnect URLs gathered above
+- For OAuth 2.0, the `epic-oauth.pem` private key file
+
+<Tabs>
+<Tab title="Cloud-hosted">
+The Epic connector is not available as a cloud-hosted connector. Use the **Self-hosted** tab.
+
+</Tab>
+<Tab title="Self-hosted">
+Follow these instructions to deploy the [Epic connector](https://github.com/conductorone/baton-epic) in your own environment.
+
+When running in service mode on Kubernetes, a self-hosted connector maintains an ongoing connection with C1, automatically syncing and uploading data at regular intervals. This data is immediately available in the C1 UI for access reviews and access requests.
+
+### Resources
+
+- Binary and packages: [https://dist.conductorone.com/ConductorOne/baton-epic](https://dist.conductorone.com/ConductorOne/baton-epic)
+- Source code: [https://github.com/conductorone/baton-epic](https://github.com/conductorone/baton-epic)
+
+### Step 1: Set up a new Epic connector
+
+<Steps>
+<Step>
+In C1, navigate to **Integrations** > **Connectors** and click **Add connector**.
+</Step>
+<Step>
+Search for **Baton** and click **Add**.
+</Step>
+<Step>
+Choose how to set up the new Epic connector:
+
+- Add the connector to a currently unmanaged app (select from the list of apps discovered in your identity, SSO, or federation provider that are not yet managed with C1)
+- Add the connector to a managed app (select from the list of existing managed apps)
+- Create a new managed app
+</Step>
+<Step>
+Set the owner for this connector. You can manage the connector yourself, or choose someone else from the list of C1 users. Setting multiple owners is allowed.
+
+C1 notifies another owner by email when their help is needed to finish setup.
+</Step>
+<Step>
+Click **Next**.
+</Step>
+<Step>
+In the **Settings** area of the page, click **Edit**.
+</Step>
+<Step>
+Click **Rotate** to generate a new Client ID and Secret.
+
+Copy and save these credentials. You use them in Step 2.
+</Step>
+</Steps>
+
+### Step 2: Create Kubernetes configuration files
+
+Create a Kubernetes Secret and Deployment using the templates for your chosen authentication mode.
+
+#### Secrets configuration for username authentication
+
+```yaml expandable
+# baton-epic-secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: baton-epic-secrets
+type: Opaque
+stringData:
+  # C1 credentials
+  BATON_CLIENT_ID: "<C1 client ID>"
+  BATON_CLIENT_SECRET: "<C1 client secret>"
+
+  # Epic credentials
+  BATON_EPIC_USERNAME_AUTH_URL: "https://interconnect.example.org/Interconnect-PRD-Username"
+  BATON_EPIC_CLIENT_ID: "<Epic client ID for this environment>"
+  BATON_EPIC_USERNAME: "<service account username>"
+  BATON_EPIC_PASSWORD: "<service account password>"
+
+  # Optional: set to "2014" if your Epic server is on a release earlier than August 2026 (release 119)
+  # BATON_EPIC_MIN_API_VERSION: "2014"
+
+  # Optional: include if you want C1 to provision access using this connector
+  BATON_PROVISIONING: "true"
+```
+
+#### Deployment configuration for username authentication
+
+```yaml expandable
+# baton-epic.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: baton-epic
+  labels:
+    app: baton-epic
+spec:
+  selector:
+    matchLabels:
+      app: baton-epic
+  template:
+    metadata:
+      labels:
+        app: baton-epic
+        baton: "true"
+        baton-app: epic
+    spec:
+      containers:
+        - name: baton-epic
+          image: public.ecr.aws/conductorone/baton-epic:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: BATON_HOST_ID
+              value: baton-epic
+          envFrom:
+            - secretRef:
+                name: baton-epic-secrets
+```
+
+#### Secrets configuration for OAuth 2.0
+
+Create a separate Secret for the private key in the same namespace as the connector:
+
+```bash
+kubectl create secret generic baton-epic-oauth-key --from-file=epic-oauth.pem
+```
+
+Then create the Secret for the connector settings:
+
+```yaml expandable
+# baton-epic-secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: baton-epic-secrets
+type: Opaque
+stringData:
+  # C1 credentials
+  BATON_CLIENT_ID: "<C1 client ID>"
+  BATON_CLIENT_SECRET: "<C1 client secret>"
+
+  # Epic credentials
+  BATON_EPIC_USERNAME_AUTH_URL: "https://interconnect.example.org/Interconnect-PRD-Username"
+  BATON_EPIC_CLIENT_ID: "<Epic client ID for this environment>"
+  BATON_EPIC_USERNAME: "<service account username>"
+  BATON_EPIC_PASSWORD: "<service account password>"
+
+  # OAuth 2.0
+  BATON_EPIC_AUTH_MODE: "oauth2"
+  BATON_EPIC_OAUTH_URL: "https://interconnect.example.org/Interconnect-PRD-OAuth"
+  BATON_EPIC_OAUTH_PRIVATE_KEY_PATH: "/var/epic/epic-oauth.pem"
+
+  # Optional: set to "2014" if your Epic server is on a release earlier than August 2026 (release 119)
+  # BATON_EPIC_MIN_API_VERSION: "2014"
+
+  # Optional: include if you want C1 to provision access using this connector
+  BATON_PROVISIONING: "true"
+```
+
+<Warning>
+Set `BATON_EPIC_AUTH_MODE` to `oauth2`. If omitted, the connector defaults to username authentication and ignores the OAuth 2.0 settings.
+</Warning>
+
+#### Deployment configuration for OAuth 2.0
+
+This Deployment mounts the private key as a read-only file. The connector container runs as user and group `65532`, and `fsGroup` grants that group read access to the mounted file.
+
+```yaml expandable
+# baton-epic.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: baton-epic
+  labels:
+    app: baton-epic
+spec:
+  selector:
+    matchLabels:
+      app: baton-epic
+  template:
+    metadata:
+      labels:
+        app: baton-epic
+        baton: "true"
+        baton-app: epic
+    spec:
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: baton-epic
+          image: public.ecr.aws/conductorone/baton-epic:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: BATON_HOST_ID
+              value: baton-epic
+          envFrom:
+            - secretRef:
+                name: baton-epic-secrets
+          volumeMounts:
+            - name: epic-oauth-key
+              mountPath: /var/epic
+              readOnly: true
+      volumes:
+        - name: epic-oauth-key
+          secret:
+            secretName: baton-epic-oauth-key
+            defaultMode: 0400
+```
+
+#### Optional settings
+
+Add these settings to `baton-epic-secrets.yaml` only if needed:
+
+| Setting | Description |
+| :--- | :--- |
+| `BATON_EPIC_AUDIT_USER_ID` | The Epic user recorded for audit attribution on Personnel Management calls. Set this if Epic returns `INVALID-AUDIT-USER-ID`. |
+| `BATON_EPIC_AUDIT_USER_ID_TYPE` | The ID type of the audit user: `Internal` (default), `External`, `CID`, `SystemLogin`, or `Alias`. Must match the value in `BATON_EPIC_AUDIT_USER_ID`. |
+| `BATON_EPIC_MIN_API_VERSION` | The Epic user web service version to use. Set to `2026` (default) for Epic August 2026 (release 119) or later, or `2014` for earlier releases or if unsure. See [Choose an API version](#choose-an-api-version). |
+| `BATON_EPIC_MAX_REQUESTS_PER_SECOND` | Maximum requests per second sent to Interconnect per connector instance. Default `0` sets no limit. |
+| `BATON_EPIC_OAUTH_TOKEN_URL` | Custom OAuth 2.0 token endpoint URL. Defaults to `BATON_EPIC_OAUTH_URL` followed by `/oauth2/token`. |
+| `BATON_EPIC_OAUTH_KEY_ID` | Custom `kid` value for the public key if your JWK Set does not use the default thumbprint `kid`. |
+| `BATON_EPIC_OAUTH_SIGNING_ALG` | JWT signing algorithm: `ES384`, `ES256`, `RS384`, `RS256`, or `RS512`. Defaults to `ES384` (P-384), `ES256` (P-256), or `RS384` (RSA). |
+
+Run `baton-epic --help` to see all available settings.
+
+### Step 3: Deploy the connector
+
+<Steps>
+<Step>
+Apply the Secret and Deployment manifests to your Kubernetes cluster.
+</Step>
+<Step>
+Verify that data synced into C1. In C1, click **Applications**, open the **Managed apps** tab, and select the application you added the Epic connector to. Synced Epic data appears on the **Entitlements** and **Accounts** tabs.
+</Step>
+</Steps>
+
+**Done.** Your Epic connector is now pulling access data into C1.
+</Tab>
+</Tabs>
+
+## Troubleshooting
+
+Look for the following messages in the connector logs or in C1:
+
+| Message contains | Cause | Fix |
+| :--- | :--- | :--- |
+| `GetUserRecords is disabled on this Epic instance` | API 11017 is not enabled for the client ID, or `BATON_EPIC_USERNAME_AUTH_URL` points to an instance that does not serve it. | Ask your Epic administrator to enable API 11017 for the client ID, and verify `BATON_EPIC_USERNAME_AUTH_URL`. |
+| `CoreInvalidUser` | The service account login does not match an Epic EMP user record. | Set `BATON_EPIC_USERNAME` to the login of an Epic EMP user record. |
+| `WSE402` | Epic rejected the service account credentials. | Verify `BATON_EPIC_USERNAME` and `BATON_EPIC_PASSWORD`. |
+| `FailedAuthentication` | The Epic client ID is invalid for this environment. | Verify `BATON_EPIC_CLIENT_ID` matches the production or non-production ID for your environment. |
+| `invalid_client` | Epic cannot reach the JWK Set URL, the Interconnect OAuth 2.0 setup is incomplete, or a new JWK Set URL has not taken effect yet. | Verify the JWK Set URL is publicly accessible over HTTPS and configured in Interconnect, then wait and retry. |
+| `oauth2: cannot read the private key file` | The key file is not mounted, or the connector lacks read permission. | Check the Kubernetes volume mount, `fsGroup: 65532`, and `BATON_EPIC_OAUTH_PRIVATE_KEY_PATH`. |
+| `the oauth2 private key file is readable by other users; use chmod 600` | Kubernetes `fsGroup` grants group read permission on the mounted Secret file. | Safe to ignore when using the Kubernetes Deployment above. |
+| `ViewUser`, `CreateUser`, or `UpdateUser` with HTTP status 404 | Your Epic server does not have the 2026 web services, or the Interconnect URL is incorrect. | If your Epic server is on a release earlier than August 2026 (including February 2026 and May 2026), set `BATON_EPIC_MIN_API_VERSION` to `2014`. Also verify your Interconnect URL. |
+| `epic-min-api-version: value must be one of` | `BATON_EPIC_MIN_API_VERSION` is set to an unsupported value. | Set `BATON_EPIC_MIN_API_VERSION` to `2026` or `2014`. |
+| `LICENSE-NOT-FOUND` | Your Epic organization does not have a Personnel Management license. | Contact your Epic representative to obtain a Personnel Management license. |
+| `EMP-NO-CREATE` | Your Epic deployment does not permit account creation via web services. | Create the account in Epic, or ask your Epic administrator to enable account creation. |
+| `INVALID-AUDIT-USER-ID` | Your Interconnect requires an audit user, or the configured audit user ID is invalid. | Set `BATON_EPIC_AUDIT_USER_ID` and `BATON_EPIC_AUDIT_USER_ID_TYPE` to a valid active Epic user. |
+| `TEMPLATE-ITEM` or `SUBTEMPLATE-ITEM` | The user's template or subtemplate controls the role or subtemplate list you tried to modify. | Grant the user a different template, or update the template or subtemplate in Epic. See [Templates, subtemplates, and roles](#templates-subtemplates-and-roles). |
+| `INVALID-LINKED-TEMPLATES-CONFIG` | The user is currently logged in to Epic, or the template configuration is invalid. | Retry after the user logs out. If the error persists, inspect the user's templates in Epic. |
+| `has other available templates` | You tried to revoke the applied template of a user who has other available templates. | Grant the desired template instead, or update the user's templates in Epic. |
+| `already has 7 subtemplates` | The user already has the maximum of 7 subtemplates. | Revoke an existing subtemplate and retry. |
+
+<Tip>
+Download the `baton-epic` binary and packages from the [C1 distribution center](https://dist.conductorone.com/ConductorOne/baton-epic).
+</Tip>
+
+Epic is a registered trademark of Epic Systems Corporation.
