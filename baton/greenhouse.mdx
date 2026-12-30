@@ -19,18 +19,27 @@ This connector does not support account deprovisioning. You must deprovision acc
 
 The connector syncs roles, including roles for job permissions and future job permissions. 
 
-Due to limitations of the Greenhouse API, this connector cannot provision all role assignments, but it can be used to revoke the Site Admin user permission from an account. You cannot revoke this permission from a non-human identity or from your own account.  
+Due to limitations of the Greenhouse API, this connector cannot grant roles. It can only revoke the Site Admin user permission from an account. You cannot revoke this permission from a non-human identity or from your own account.
+
+<Warning>
+Revoking Site Admin demotes the user to the Basic permission level, with either authentication method. This also removes all of the user's job permissions and future job permissions, including their roles on jobs (such as Recruiter or Coordinator), and the change cannot be undone through the API. With an API token (Harvest v1), the user is also removed from any outstanding approval flows.
+</Warning>
 
 ## Gather Greenhouse credentials 
 
 Configuring the connector requires you to pass in credentials generated in Greenhouse. Gather these credentials before you move on.
 
+The connector supports two authentication methods:
+
+- **OAuth client credentials (Harvest v3)**: a Client ID and Client Secret. Use this method for new connectors.
+- **API token (Harvest v1, legacy)**: a Harvest API key. Greenhouse has deprecated Harvest v1/v2, with a published removal date of August 31, 2026; the exact cutoff depends on your organization. Harvest v1 may already be turned off for your organization. If it is, API token requests fail with a 401 error and the connector must be switched to OAuth client credentials.
+
 <Warning>
 A user with the **Site Admin** user permission must complete this task.
 </Warning>
 
-### Create a new Harvest API key
-
+<Tabs>
+<Tab title="OAuth client credentials (Harvest v3)">
 <Steps>
 <Step>
 In Greenhouse, click **Configure** (the gear icon) and select **Dev Center**.
@@ -39,17 +48,49 @@ In Greenhouse, click **Configure** (the gear icon) and select **Dev Center**.
 Click **API Credential Management**.
 </Step>
 <Step>
-Click **Create new API key** and fill out the form:
+Click **Create new API credentials** and select **Harvest v3 (OAuth)** as the API type.
+</Step>
+<Step>
+Click **View and store credentials**, then carefully copy and save the **Client ID** and **Client Secret**. Click **I have stored the client credentials**.
+</Step>
+<Step>
+Click **Manage scopes** and select the scopes for the credential:
 
-   - **API Type**: **Harvest** (not *Harvest v3 (OAuth)* — see the note below)
+   To give C1 **READ** (sync) permissions:
+
+   - `harvest:users:list`
+   - `harvest:user_roles:list`
+   - `harvest:user_job_permissions:list`
+   - `harvest:future_job_permissions:list`
+
+   To give C1 **READ/WRITE** (sync and provision) permissions, also add:
+
+   - `harvest:users:create`
+   - `harvest:users:revoke_permissions`
+
+   Click **Save**.
+</Step>
+</Steps>
+
+<Note>
+Greenhouse requires list requests to be authorized by a Site Admin; for any other user, it can return an empty list instead of an error, and the connector then stops the sync with an error rather than treat the list as empty. We recommend entering the numeric Greenhouse user ID of a Site Admin in the connector's **On behalf of (User ID)** field. Requests then run with that user's permissions, and changes the connector makes are attributed to that user in the Greenhouse audit log. If the field is empty, requests run as the integration service user attached to the credential.
+</Note>
+</Tab>
+
+<Tab title="API token (Harvest v1, legacy)">
+<Steps>
+<Step>
+In Greenhouse, click **Configure** (the gear icon) and select **Dev Center**.
+</Step>
+<Step>
+Click **API Credential Management**.
+</Step>
+<Step>
+Click **Create new API credentials** and fill out the form:
+
+   - **API Type**: **Harvest**
    - **Partner**: Custom integration
    - **Description**: C1 integration
-
-   <Note>
-   **Harvest vs. Harvest v3 (OAuth).** Greenhouse offers two Harvest credential types. The C1 connector uses the legacy **Harvest** key, which Greenhouse treats as a username with no password. The connector has a single **Greenhouse username (API token)** field and no secret field for this reason.
-
-   A **Harvest v3 (OAuth)** credential produces a Client ID and Client Secret. These will not work with the connector.
-   </Note>
 </Step>
 <Step>
 Click **Manage Permissions**. The new key is generated.
@@ -57,27 +98,31 @@ Click **Manage Permissions**. The new key is generated.
 <Step>
 Carefully copy and save the API key, then click **I have stored the API Key**.
 </Step>
-</Steps> 
-
-### Grant the API key permissions
-
-<Steps>
 <Step>
 On the next screen, select the relevant permissions:
 
    To give C1 **READ** (sync) permissions:
 
+   - Users - Get: List Users
    - User roles - Get: List User Roles
+   - User Permissions - Get: List Job Permissions
+   - User Permissions - Get: List Future Job Permissions
 
    To give C1 **READ/WRITE** (sync and provision) permissions:
 
-   - User roles - All permissions
-   - Users - All permissions
+   - Users - Get: List Users
+   - Users - POST: Add User
+   - Users - PATCH: Change user permission level
+   - User roles - Get: List User Roles
+   - User Permissions - Get: List Job Permissions
+   - User Permissions - Get: List Future Job Permissions
 </Step>
 <Step>
 Click **Save**.
 </Step>
-</Steps> 
+</Steps>
+</Tab>
+</Tabs>
 
 **Done.** Next, move on to the connector configuration instructions. 
 
@@ -121,10 +166,17 @@ Click **Add**. The connector is created and its configuration page opens.
 Find the **Settings** area of the page and click **Edit**.
 </Step>
 <Step>
-Paste your Greenhouse API token into the **Greenhouse Username (API Token)** field. (Greenhouse uses API tokens as usernames when authenticating.)
-</Step>
-<Step>
-**Optional.** If you're using the Greenhouse connector to deprovision Site Admin user permissions, enter the email of a user with Site Admin permissions in the **On behalf of** field. This email address will be logged as the [responsible party for the permission change in the Greenhouse audit log](https://developers.greenhouse.io/harvest.html#delete-remove-a-job-permission).
+Choose the authentication method and enter your credentials:
+
+   **OAuth client credentials (Harvest v3)**
+
+   - Paste the Client ID into **Greenhouse Client ID** and the Client Secret into **Greenhouse Client Secret**.
+   - **Recommended.** Enter the numeric user ID of a Greenhouse Site Admin in **On behalf of (User ID)** (see the note in the OAuth tab above). Without it, a sync fails unless the credential's integration service user is a Site Admin.
+
+   **API token (Harvest v1, legacy)**
+
+   - Paste your Greenhouse API key into the **Greenhouse username (API token)** field.
+   - **Required for provisioning.** If you're using the Greenhouse connector to provision accounts or revoke Site Admin user permissions, enter the email of a user with Site Admin permissions in the **On behalf of** field. This user is logged as the responsible party for the change in the Greenhouse audit log. It is not needed for sync only.
 </Step>
 <Step>
 Click **Save**.
@@ -199,14 +251,25 @@ stringData:
   BATON_CLIENT_ID: <C1 client ID>
   BATON_CLIENT_SECRET: <C1 client secret>
   
-  # Greenhouse credentials
-  BATON_USERNAME: <Your Greenhouse API token (Greenhouse uses API tokens as usernames when authenticating)>
+  # Greenhouse credentials: OAuth client credentials (Harvest v3)
+  BATON_AUTH_METHOD: oauth-client-credentials
+  BATON_GREENHOUSE_CLIENT_ID: <Greenhouse Client ID>
+  BATON_GREENHOUSE_CLIENT_SECRET: <Greenhouse Client Secret>
+
+  # Recommended: numeric user ID of a Greenhouse Site Admin to run requests as
+  BATON_ON_BEHALF_OF_USER_ID: "<Greenhouse user ID>"
 
   # Optional: Include if you want C1 to provision access using this connector
-  BATON_PROVISIONING: true
+  BATON_PROVISIONING: "true"
+```
 
-  # Optional: Include if you want to use C1 to deprovision Site Admin user permissions
-  BATON_ON_BEHALF_OF_EMAIL: <Email of a user with Site Admin permissions, who will be logged as the responsible party>
+To use a legacy Harvest v1 API key instead, replace the Greenhouse credentials above with:
+
+```yaml
+  BATON_USERNAME: <Greenhouse API key>
+
+  # Required for provisioning: email of a Site Admin, logged as the responsible party for changes
+  BATON_ON_BEHALF_OF_EMAIL: <Site Admin email>
 ```
 
 Run `--help` to see all available configuration flags and environment variables.
@@ -229,7 +292,7 @@ spec:
     metadata:
       labels:
         app: baton-greenhouse
-        baton: true
+        baton: "true"
         baton-app: greenhouse
     spec:
       containers:
