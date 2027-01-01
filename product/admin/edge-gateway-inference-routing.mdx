@@ -14,7 +14,7 @@ sidebarTitle: Inference routes
 
 Publish stable model names for your clients, choose the providers behind them, and decide whether each request uses one model, an ordered backup chain, or smart routing.
 
-Use this reference after [setting up an Edge](/product/admin/edge-gateway-setup). Open **Apps** > *your app* > **Edge** > *your Edge* > **Inference** to manage providers and routes. For endpoints and authentication for a custom client, see [Connect your own application](/product/admin/edge-gateway-connect).
+Use this reference after [setting up an Edge](/product/admin/edge-gateway-setup). Go to **AI** > **Edge**, open your Edge, and click **Inference** to manage providers and routes. For endpoints and authentication for a custom client, see [Connect your own application](/product/admin/edge-gateway-connect).
 
 ## How routes, models, and formats fit together
 
@@ -41,7 +41,7 @@ Choose the format before adding backups. Every target in a route must support th
 | :--- | :--- | :--- |
 | **Anthropic Messages** | `POST /v1/messages` | Claude Code and Anthropic Messages clients. |
 | **OpenAI Responses** | `POST /v1/responses` | Codex configured with `wire_api = "responses"` and Responses clients. |
-| **OpenAI Chat** | `POST /v1/chat/completions` | Chat Completions clients using OpenAI, Together, Fireworks, or Gemini Developer API. |
+| **OpenAI Chat** | `POST /v1/chat/completions` | Chat Completions clients using OpenAI, Together, Fireworks, Gemini Developer API, Google Vertex AI, or a custom endpoint. |
 
 OpenAI offers both Responses and Chat profiles. The Gemini Developer API, Together, and Fireworks examples below use Chat, not Responses. A route that accepts Messages can't use a Chat-only backup. If you change a single-model route's format, update callers to the matching endpoint too.
 
@@ -49,7 +49,7 @@ OpenAI offers both Responses and Chat profiles. The Gemini Developer API, Togeth
 
 ### Choose a suggested model or type an ID
 
-Use **Add models** to publish individual provider models, or **New route** to set your own Route ID and routing behavior.
+Click a provider to add and publish its models, or **New route** to set your own Route ID and routing behavior.
 
 Suggestions combine registered models available to your organization's rollout channel, models referenced by saved routes, and provider catalog suggestions. Registering a model doesn't by itself make it available in your channel. Suggestions aren't a live check that your provider account can call a model.
 
@@ -62,8 +62,52 @@ If the picker doesn't list your model, type its full upstream ID and select the 
 | Together | Exactly `owner/model`, with a simple ID in each segment. | `example-org/example-chat-model` |
 | Fireworks | The full `accounts/<account>/models/<model>` path. Each variable segment has alphanumeric ends and contains only letters, numbers, dots, underscores, or hyphens. | `accounts/example-account/models/example-chat-model` |
 | Gemini Developer API | A bare `gemini-` simple ID. Don't include `models/`, a URL, a path, or a query string. | `gemini-example-model` |
+| Google Vertex AI | `publisher/model`, with no other slashes. | `google/gemini-example-model` |
 
 A simple ID has 1–200 characters, starts and ends with a letter or number, and contains only letters, numbers, dots, underscores, colons, or hyphens internally. Fireworks account and model segments each allow up to 128 characters; the complete upstream ID must fit the 255-character target limit. Together's complete ID must also fit that limit.
+
+## Connect providers that need extra setup
+
+Most providers need only an API key from a vault. The following options need more. If one doesn't appear in your tenant, or a route reports a compatibility problem, contact the C1 Support team to confirm your Edge runtime supports it.
+
+### Connect Google Vertex AI
+
+Use Vertex AI to call Gemini or partner models through your own Google Cloud project.
+
+<Steps>
+<Step>
+In Google Cloud, enable the Vertex AI API. For partner models, also enable the model in Model Garden and accept its terms.
+</Step>
+<Step>
+Create a dedicated service account, grant it only the Vertex AI User role (`roles/aiplatform.user`) on the project, and download a JSON key.
+</Step>
+<Step>
+On the Edge's **Inference** tab, click **Connect** next to **Google Vertex AI**. Enter the **Google Cloud project ID**, then click **Create vault and upload key** and add the JSON key.
+</Step>
+<Step>
+Add models by their `publisher/model` ID, then publish them.
+</Step>
+</Steps>
+
+Models you add this way use the **Global** location. Use it only if global processing meets your data residency requirements. To process requests in the US or EU instead, set **Vertex location** on the route.
+
+Removing the key from C1 doesn't revoke it. To revoke it, delete the key in Google Cloud.
+
+### Connect a custom OpenAI-compatible endpoint
+
+Use **Add endpoint** on the **Inference** tab for a model server that isn't in the provider list. The endpoint must accept OpenAI Chat Completions requests.
+
+| UI field | What to enter |
+| :--- | :--- |
+| **Display name** | A name admins recognize. |
+| **Base URL** | An HTTPS URL with a lowercase hostname and no trailing slash. Include a path prefix, such as `/v1`, if the endpoint requires one. IP addresses aren't accepted. |
+| **Authentication** | **API key from Vault** or **No authentication**. |
+
+If you change the base URL later, C1 asks you to retype it, because the Edge sends your credentials to that address.
+
+### Use workload identity instead of a stored key
+
+For OpenAI, Anthropic, and Google Vertex AI, **Authentication** can offer **Workload Identity Federation (OIDC)**. The Edge then proves its identity to the provider with a short-lived token, so there's no provider key to store or rotate. C1 shows the issuer, subject, and audience values to register with the provider.
 
 ## Choose routing behavior
 
@@ -291,7 +335,6 @@ Check the **Routes** table after saving. These statuses summarize configuration 
 | **Review compatibility** | Match each target's provider profile to the route's client format. Update callers if you change the format. |
 | **Needs a key** | Select a vault and API key secret, or supply the AWS region for a workload-identity target. |
 | **Incomplete** | Fill in the missing provider profile or upstream model ID. |
-| **Edge can't serve** | Review the provider's reported runtime compatibility. The connected Edge needs support for the selected profile. |
 | **Can't read key** | Link the runtime identity and grant it access to the key's vault. Creating or selecting the secret alone isn't sufficient. |
 
 List the published route IDs available to the caller:

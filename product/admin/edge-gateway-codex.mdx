@@ -18,7 +18,7 @@ Run Codex through your organization's Edge Gateway without a provider API key. O
 
 Confirm these prerequisites before configuring Codex:
 
-- Codex 0.118 or later is installed.
+- Codex 0.134.0 or later is installed.
 - On macOS, C1 Multipass and its command line tool are installed, signed in to your tenant, the device registered, and the app unlocked. Follow [Set up Multipass](/product/admin/connect-edge-gateway-multipass#set-up-multipass). The inference-helper CLI isn't available on Windows.
 - On Linux servers, an enrolled Multipass runtime and `c1-multipass-fleet` are available. Follow the [Linux service routing setup](/product/admin/connect-edge-gateway-multipass#turn-on-edge-gateway-routing).
 - Your C1 admin has granted you **List models** and **Call models** on an Edge with a route whose native format is **OpenAI Responses** and whose model supports your Codex workload. Set Codex's model to that route's **Route ID**. OpenAI Chat and Anthropic Messages routes aren't interchangeable with a Responses route. For an OpenAI model, select the **Responses** variant, not **Chat**. See [Configure inference routes](/product/admin/edge-gateway-inference-routing) and [Grant access to an Edge](/product/admin/edge-gateway-access).
@@ -28,23 +28,20 @@ The Multipass helper renews short-lived tokens automatically. It doesn't require
 
 ## Configure Codex on a desktop
 
-Use Codex 0.118 or later for command-based provider authentication. You don't need to turn on local routing or load its environment for this path.
+This setup uses a dedicated profile file, which Codex 0.134.0 and later require. You don't need to turn on local routing or load its environment for this path.
 
 <Steps>
 <Step>
-On the Edge's **Overview** tab, open **Connect your tools** > **Codex** and select **Desktop**.
+On the Edge's **Overview** tab, open **Ways to connect** > **Multipass** and select **Codex**.
 
 <Frame>
-  <img src="/images/product/assets/edge-how-to-connect-codex.png" alt="The Codex tab with Desktop selected and the start of config.toml, showing the edge profile, Edge model provider, and a generated example model."/>
+  <img src="/images/product/assets/edge-ways-to-connect.png" alt="The Ways to connect card listing Multipass, marked Recommended, and Personal API key, which is off with an Allow button."/>
 </Frame>
-
-The screenshot's model is a generated example. Replace it with a Responses-native route published on your Edge.
 </Step>
 <Step>
-Copy the configuration into `~/.codex/config.toml`, preserving your existing configuration. The configuration has this form; replace the inference host, app ID, Edge ID, and model route ID with your Edge's values. See [Find the Edge's connection values](/product/admin/edge-gateway-connect#find-the-edges-connection-details).
+Copy the configuration into a new file, `~/.codex/edge.config.toml`. Codex reads each profile from its own file. The configuration has this form; replace the inference host, app ID, Edge ID, and model route ID with your Edge's values. See [Find the Edge's connection values](/product/admin/edge-gateway-connect#find-the-edges-connection-details).
 
 ```toml
-[profiles.edge]
 model_provider = "edge"
 model = "<responses-route-id>"
 
@@ -62,7 +59,9 @@ timeout_ms = 10000
 refresh_interval_ms = 180000
 ```
 
-The helper uses the inference origin, while the provider base URL adds `/v1`. If `c1-multipass` isn't on Codex's `PATH`, use the command's full path. Merge these tables rather than defining an existing table twice.
+The helper uses the inference origin, while the provider base URL adds `/v1`. If `c1-multipass` isn't on Codex's `PATH`, use the command's full path.
+
+If `~/.codex/config.toml` contains a `[profiles.edge]` table or `profile = "edge"` from an earlier setup, remove them. Codex 0.134.0 and later reject profiles defined there.
 </Step>
 <Step>
 Start Codex with the generated profile:
@@ -112,7 +111,7 @@ c1-multipass-fleet edge start
 eval "$(c1-multipass-fleet edge env)"
 ```
 
-The `eval` command executes the shell exports printed by Multipass, including `OPENAI_BASE_URL`, `OPENAI_API_KEY`, and `HTTPS_PROXY`. The API key is a local routing credential, not an upstream provider key. Avoid running `edge env` by itself, because its output includes the credential.
+The `eval` command executes the shell exports Multipass prints for the available local routes: `OPENAI_BASE_URL` and `OPENAI_API_KEY` for inference, and `HTTPS_PROXY` when egress routing is available. The API key is a local routing credential, not an upstream provider key. Avoid running `edge env` by itself, because its output includes the credential.
 </Step>
 <Step>
 Start Codex from that same shell, explicitly selecting the configured provider and a Responses-native route ID:
@@ -133,7 +132,7 @@ Use the symptom to check the client configuration or ask your C1 admin to check 
 
 | Symptom | What to do |
 | :--- | :--- |
-| Codex doesn't recognize command-based authentication | Use Codex 0.118 or later. |
+| Codex rejects the `edge` profile or doesn't find it | Use Codex 0.134.0 or later, keep the profile in `~/.codex/edge.config.toml`, and remove any `[profiles.edge]` table from `~/.codex/config.toml`. |
 | Codex can't find `c1-multipass` | Use the installed command's full path in `[model_providers.edge.auth]`. See [Set up Multipass](/product/admin/connect-edge-gateway-multipass#set-up-multipass). |
 | The helper reports a missing session or refuses the connection | Open and unlock Multipass, and confirm the device is registered. Ask your admin to check Cross-App Access and your **List models** and **Call models** grants. |
 | The route or model isn't found | Use the Edge's exact **Route ID**, not the provider model name. Confirm the route is published and the Edge is on. |
